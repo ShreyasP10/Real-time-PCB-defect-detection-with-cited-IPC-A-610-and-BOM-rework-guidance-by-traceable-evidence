@@ -86,7 +86,8 @@ python -m pytest tests/ -q        # 6 tests
 | `indexer.py` | metadata-tagged ChromaDB ingestion (+ in-memory fallback) |
 | `retriever.py` | multi-facet retrieval: BOM + IPC + repair logs |
 | `engine.py` | grounded LLM synthesis, cited structured output + fail-closed policy gate |
-| `vision_adapter.py` | Stage-02 helpers from SolderSight reference: template-diff crop proposals, DeepPCB annotation parsing ([docs/10](docs/10_SolderSight_Reference.md)) |
+| `vision_adapter.py` | Stage-02 helpers from SolderSight reference: template-diff crop proposals, homography alignment, DeepPCB annotation parsing ([docs/10](docs/10_SolderSight_Reference.md)) |
+| `ingest.py` | Real-file ingestion: BOM CSV + PDF/text → KB chunks (`docs_from_bom_csv/pdf/text/file`) |
 | `sample_kb.py` | starter docs: ESP32/sensor board BOM, IPC rules, repair logs |
 | `run_test.py` | harness simulating phone/YOLO detections |
 

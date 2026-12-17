@@ -28,8 +28,8 @@ CROP_EDGE = 480
 # 5 copper, 6 pinhole. Two-stage taxonomy (docs/10): raw cv_class is preserved on
 # every detection; defect_type = CV_CLASS_TO_FAMILY[cv_class]. All 6 codes map —
 # nothing is silently dropped. NOTE: DeepPCB pairs are pre-aligned; real phone
-# frames need homography alignment (ORB/SIFT + RANSAC warp to golden board)
-# before this grid diff — TODO when phone input lands, see docs/05 §5.
+# frames are warped onto the golden board first via align_to_template()
+# (ORB + RANSAC homography, below) before this grid diff — see docs/05 §5.
 DEEPPCB_CODE_TO_CV_CLASS = {1: "open", 2: "short", 3: "mousebite",
                             4: "spur", 5: "spurious_copper", 6: "pinhole"}
 
@@ -100,6 +100,45 @@ def crop_bytes(test: bytes, region: Region, pad: int = 12, edge: int = CROP_EDGE
     image.crop(box).resize((edge, edge), Image.LANCZOS).convert("RGB").save(
         buf, format="JPEG", quality=92)
     return buf.getvalue()
+
+
+def align_to_template(test: bytes, template: bytes) -> bytes:
+    """Warp a tilted phone frame onto the golden board before grid-diff (docs/05 §5).
+
+    ORB features + Lowe-ratio BF matches + RANSAC homography (OpenCV, lazy-imported).
+    Fails soft: too few matches / no homography / no cv2 -> returns the test frame
+    unchanged, so callers can always diff (with whatever misalignment remains).
+    """
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        return test
+    def _decode(data: bytes):
+        arr = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE)
+        return arr
+    shot, base = _decode(test), _decode(template)
+    if shot is None or base is None:
+        return test
+    orb = cv2.ORB_create(5000)
+    kp1, des1 = orb.detectAndCompute(shot, None)
+    kp2, des2 = orb.detectAndCompute(base, None)
+    if des1 is None or des2 is None or len(kp1) < 10 or len(kp2) < 10:
+        return test
+    good = []
+    for pair in cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=False).knnMatch(des1, des2, k=2):
+        if len(pair) == 2 and pair[0].distance < 0.75 * pair[1].distance:
+            good.append(pair[0])
+    if len(good) < 10:
+        return test
+    src = np.float32([kp1[m.queryIdx].pt for m in good]).reshape(-1, 1, 2)
+    dst = np.float32([kp2[m.trainIdx].pt for m in good]).reshape(-1, 1, 2)
+    matrix, _ = cv2.findHomography(src, dst, cv2.RANSAC, 5.0)
+    if matrix is None:
+        return test
+    warped = cv2.warpPerspective(shot, matrix, (base.shape[1], base.shape[0]))
+    ok, buf = cv2.imencode(".jpg", warped)
+    return buf.tobytes() if ok else test
 
 
 def parse_annotations(text: str) -> list[dict]:

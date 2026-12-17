@@ -7,3 +7,5 @@ ultralytics>=8.2     # future CV layer: YOLOv8/YOLO11
 paddleocr>=2.7       # future OCR layer: silkscreen designator reading
 numpy>=1.26          # vision_adapter template-diff (lazy import; core runs without it)
 Pillow>=10.0
+opencv-python-headless>=4.8  # vision_adapter homography alignment (lazy import)
+pypdf>=4.0           # ingest.py PDF chunking (lazy import)

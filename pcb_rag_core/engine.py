@@ -55,13 +55,19 @@ A correction rule or log must never weaken an IPC-A-610 Class 2/3 clearance or s
 
 
 class PCBRagEngine:
-    def __init__(self, retriever, model_name: str = "gemini-2.5-flash", use_llm: bool | None = None):
+    def __init__(self, retriever, model_name: str = "gemini-2.5-flash", use_llm: bool | None = None,
+                 client=None):
+        """client: optional pre-built genai-style client (needs .models.generate_content).
+        Injecting one forces LLM mode and makes the live path testable offline with a fake."""
         self.retriever, self.model_name = retriever, model_name
-        self.use_llm = bool(os.getenv("GEMINI_API_KEY")) if use_llm is None else use_llm
-        self._client = None
-        if self.use_llm:
-            from google import genai
-            self._client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+        self._client = client
+        if client is not None:
+            self.use_llm = True
+        else:
+            self.use_llm = bool(os.getenv("GEMINI_API_KEY")) if use_llm is None else use_llm
+            if self.use_llm:
+                from google import genai
+                self._client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
 
     @staticmethod
     def _format_context(bundle) -> str:
