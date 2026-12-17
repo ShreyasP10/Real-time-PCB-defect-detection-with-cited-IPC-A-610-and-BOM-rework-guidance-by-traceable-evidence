@@ -27,9 +27,12 @@ Baseline: YOLO11 (or RT-DETR) fine-tune, input 1280+, mosaic off late epochs. Ti
 | Blur <8–10 cm, macro need | clip-on macro lens, or capture 4K + crop region of interest |
 | Flash glare = fake bridges | flash OFF; diffuse lamp/ring light; glare-augmented training negatives |
 | Motion on conveyor | short exposure, frame debounce in stream mode (04 §2) |
+| Perspective tilt vs template (template-diff path only) | homography warp test frame → golden board (ORB/SIFT + RANSAC) **before** grid diff; DeepPCB pairs are pre-aligned, phone frames are not — TODO, see docs/10 |
 
 ## 6. OCR (silkscreen)
 PaddleOCR over frame; associate nearest OCR token to bbox (distance-weighted, must match `^[URC][0-9]+$` pattern). Unreadable ⇒ `nearest_silkscreen=null` (retriever then correctly returns no BOM hit — see 06).
 
-## 7. Adapter interface (to build)
-`detect(frame, board_id?) -> list[DefectDetection]` — the *only* function the app/CV work needs to deliver. Until it exists, `run_test.py` mocks it.
+## 7. Adapter interface
+`detect(frame, board_id?) -> list[DefectDetection]` — the *only* function the app/CV work needs to deliver. Until the YOLO model exists, `run_test.py` mocks it.
+
+**Template-diff proposals (adopted from SolderSight reference, docs/10):** when a known-good template photo of the same board exists, `pcb_rag_core/vision_adapter.py:changed_regions()` proposes crops (8×8 grid diff, worst-first, 480px upscaled) for the classifier — reference eval: whole-board judging 0.26–0.44 disposition accuracy vs 0.60–0.97 from crops. Without a template, `grid_regions()` quadrants are the fallback. DeepPCB ground truth (`x1 y1 x2 y2 code`) seeds detections via `detections_from_annotations()` — two-stage taxonomy (docs/10): raw label preserved in `cv_class` (open/short/mousebite/spur/spurious_copper/pinhole, for per-class mAP), canonical IPC family in `defect_type` via `CV_CLASS_TO_FAMILY`. All 6 codes map; unknown codes raise.

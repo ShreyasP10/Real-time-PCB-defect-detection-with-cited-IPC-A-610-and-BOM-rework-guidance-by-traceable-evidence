@@ -1,4 +1,4 @@
-"""Starter KB. Replace with CSV BOM / PDF datasheet ingestion (docs/07_RAG_Design.md)."""
+"""Starter KB. Replace with CSV BOM / PDF datasheet ingestion (docs/06_RAG_Design.md)."""
 
 SAMPLE_DOCS = [
     {"id": "BOM-SNV2-U4",
@@ -25,6 +25,9 @@ SAMPLE_DOCS = [
     {"id": "LOG-SNV2-027",
      "text": "Missing R12 on SENSOR-NODE-V2 after placement: feeder reel empty mid-run. Rework: place 10k 0603, reflow, verify pull-up continuity on SDA, run I2C enumeration test. Line alert: check feeder before batch start.",
      "metadata": {"doc_type": "repair_log", "board_id": "SENSOR-NODE-V2", "defect_type": "missing_component", "designator": "R12"}},
+    {"id": "CORR-SNV2-001",
+     "text": "Inspector-learned correction rule: edge-of-board hairline marks on SENSOR-NODE-V2 with no copper exposure have repeatedly passed after conformal coat. Apply only within the IPC-610-SCRATCH superficial branch — any conductor exposure still rejects.",
+     "metadata": {"doc_type": "correction", "board_id": "SENSOR-NODE-V2", "defect_type": "hairline_scratch", "designator": "ANY"}},
     {"id": "LOG-SNV2-031",
      "text": "Hairline scratches on SENSOR-NODE-V2 sensor zone traced to unprotected board handling / metal tweezers. Rework: inspect under magnification; if copper severed, reject/scrap per IPC-610 6.2; else clean, conformal-coat area, add handling gloves + tray fixtures.",
      "metadata": {"doc_type": "repair_log", "board_id": "SENSOR-NODE-V2", "defect_type": "hairline_scratch", "designator": "ANY"}},

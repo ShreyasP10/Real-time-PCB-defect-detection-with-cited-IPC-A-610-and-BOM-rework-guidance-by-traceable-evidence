@@ -11,6 +11,7 @@
 | 07 | [Test Plan](07_Test_Plan.md) | Test levels, cases mapped to FR IDs, acceptance gates |
 | 08 | [Deployment & Ops](08_Deployment_Ops.md) | Runbook, env vars, latency budget, monitoring |
 | 09 | [Roadmap & Risks](09_Roadmap_Risks.md) | Phases, risks, open questions |
+| 10 | [SolderSight Reference](10_SolderSight_Reference.md) | Patterns adopted from Desktop\soldersight: template-diff crops, severity/disposition, fail-closed policy gate |
 
 **System in one line:** phone camera → YOLO + OCR → `DefectDetection` JSON → multi-facet RAG (BOM + IPC-A-610 + repair logs) → grounded `DiagnosisReport` JSON → report on phone.
 

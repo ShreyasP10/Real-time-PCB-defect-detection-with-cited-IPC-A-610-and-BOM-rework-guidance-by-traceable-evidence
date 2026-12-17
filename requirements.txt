@@ -1,7 +1,9 @@
 pydantic>=2.0
 chromadb>=0.5        # optional at runtime (in-memory fallback); required for persistent KB
 google-genai>=1.0    # optional at runtime (mock mode if GEMINI_API_KEY unset)
-fastapi>=0.110       # future app layer (docs/04_TRD)
+fastapi>=0.110       # future app layer (docs/03_TRD)
 uvicorn>=0.29
 ultralytics>=8.2     # future CV layer: YOLOv8/YOLO11
 paddleocr>=2.7       # future OCR layer: silkscreen designator reading
+numpy>=1.26          # vision_adapter template-diff (lazy import; core runs without it)
+Pillow>=10.0
