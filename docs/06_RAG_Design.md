@@ -1,0 +1,37 @@
+# 06 — RAG Design (Core Component — implemented)
+Code: `pcb_rag_core/{schemas,indexer,retriever,engine,sample_kb,run_test}.py` · Implements FR-04..11,15.
+
+## 1. Why RAG here
+YOLO outputs coordinates only: *"bridge at [412,288] 94%"*. Technician still needs: which part/pins, which IPC rule, proven fix, recurrence cause. RAG grounds an LLM in shop documents so the report is checkable, not plausible-sounding.
+
+## 2. Knowledge base & chunk schema
+Every chunk: `{id, text, metadata:{doc_type, board_id, defect_type, designator}}`
+| doc_type | Content | board_id | defect_type |
+|---|---|---|---|
+| `bom` | one component per chunk: function, pins, rails it can short/kill | specific board | `any` |
+| `ipc_rule` | IPC-A-610 pass/rework/reject criterion per defect class | `ALL` | specific |
+| `repair_log` | past incident: root cause + concrete rework (temps, tools, verify) | specific | specific |
+Starter `sample_kb.py`: 9 docs for `SENSOR-NODE-V2` (U4=LDO, R12=I2C pull-up, C22=decoupling; 3 IPC; 3 logs).
+
+## 3. Multi-facet retrieval (`retriever.py`) — the core idea
+One broad search fails (wrong board's U4; misses IPC threshold). Per detection, 3 filtered lookups:
+| Facet | Filter | Query |
+|---|---|---|
+| BOM | `doc_type=bom ∧ board_id ∧ designator?` | `Component {des} function pins electrical specs` |
+| IPC | `doc_type=ipc_rule ∧ defect_type` | `IPC-A-610 acceptance criteria for {defect_type}` |
+| Logs | `doc_type=repair_log ∧ board_id ∧ defect_type` | `{defect_type} near {des} root cause rework fix` |
+`designator` absent ⇒ BOM facet = `[]` (never guess a component). Any facet may return `[]` — report discloses the gap (FR-10).
+
+## 4. Indexer (`indexer.py`)
+ChromaDB persistent collection `pcb_engineering_kb` (cosine, default embeddings) when installed; otherwise in-memory collection implementing the same `upsert/query(where)` subset (keyword-scored). Same retriever code runs on both — verified.
+
+## 5. Engine (`engine.py`)
+- **Live mode** (`GEMINI_API_KEY` set): Gemini, `temperature=0.1`, `response_schema=DiagnosisReport`, system prompt forbids inventing pins/voltages/clauses, requires citations from context blocks.
+- **Mock mode** (no key / offline / tests): deterministic excerptor — verdict rule + text copied/trimmed from retrieved docs only, citations = actual hits. Proves contract & retrieval with zero cost; **not** for production advice. Mock scratch verdict is a demo heuristic — live model must judge conductor damage from crop/context.
+- Output always validated by pydantic; empty citations ⇒ treat as failure, escalate.
+
+## 6. Future ingestion (FR-13)
+BOM CSV (one row/component → `bom` chunk) · datasheet/IPC PDF (chunk by section, tag `defect_type/designator` via headings) · log export (→ `repair_log`). Chunking rule: one component / one rule / one incident per chunk — retrieval filters are only useful if chunks are atomic.
+
+## 7. Verify
+`python pcb_rag_core/run_test.py` → 3 mock detections (bridge/U4, missing/R12, scratch/none) each yield cited reports; scratch case demonstrates no-designator ⇒ no BOM citation. Requires only `pydantic` (+ optional `chromadb`, `google-genai`).
