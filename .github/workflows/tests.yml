@@ -1,0 +1,29 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      # Lightweight core deps only: optional-path tests (cv2 / google-genai /
+      # chromadb + sentence-transformers) skip via importorskip when absent.
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pydantic pytest pypdf numpy Pillow pyflakes
+      - name: Lint (pyflakes)
+        run: python -m pyflakes pcb_rag_core eval tests
+      - name: Run test suite
+        run: python -m pytest tests/ -q
+      - name: Run eval benchmark (offline mock)
+        run: python eval/run_eval.py --out-json "$RUNNER_TEMP/results.json"

@@ -1,5 +1,5 @@
 """Stage-02 adapter helpers, adapted from the SolderSight reference
-(Desktop\\soldersight\\backend\\inspection.py + main.py annotation parsing).
+(see docs/10_SolderSight_Reference.md; the reference code is not vendored here).
 
 Two region-proposal paths feed the same DefectDetection contract:
   1. changed_regions(template, test): diff vs known-good template on an 8x8 grid,
@@ -11,7 +11,7 @@ Two region-proposal paths feed the same DefectDetection contract:
 numpy/Pillow are imported lazily: parsing + region->detection mapping stay dependency-free,
 so the core RAG still runs with only pydantic installed. See docs/10_SolderSight_Reference.md.
 """
-import io
+import io, warnings
 from dataclasses import dataclass
 
 try:
@@ -42,6 +42,12 @@ class Region:
     y2: int
     delta: float = 0.0
 
+    def __post_init__(self):
+        if self.x1 < 0 or self.y1 < 0 or self.x2 <= self.x1 or self.y2 <= self.y1:
+            raise ValueError(
+                f"Region must satisfy 0<=x1<x2, 0<=y1<y2, got "
+                f"[{self.x1}, {self.y1}, {self.x2}, {self.y2}]")
+
     @property
     def bbox(self) -> list[int]:
         return [self.x1, self.y1, self.x2, self.y2]
@@ -64,6 +70,8 @@ def _gray(data: bytes):
 def changed_regions(template: bytes, test: bytes, grid: int = GRID,
                     min_delta: float = MIN_DELTA, max_regions: int = MAX_REGIONS) -> list[Region]:
     """Cells differing from the known-good template, worst first (SolderSight pattern)."""
+    if grid < 1:
+        raise ValueError(f"grid must be >= 1, got {grid}")
     np, Image = _np_pil()
     base, shot = _gray(template), _gray(test)
     if base.shape != shot.shape:
@@ -71,17 +79,26 @@ def changed_regions(template: bytes, test: bytes, grid: int = GRID,
                            dtype=np.int16)
     deltas = np.abs(base - shot)
     h, w = base.shape
-    ch, cw = h // grid, w // grid
-    scored = sorted(
-        ((float(deltas[r * ch:(r + 1) * ch, c * cw:(c + 1) * cw].mean()), r, c)
-         for r in range(grid) for c in range(grid)),
-        reverse=True)
-    return [Region(c * cw, r * ch, (c + 1) * cw, (r + 1) * ch, round(d, 2))
-            for d, r, c in scored if d >= min_delta][:max_regions]
+    # Cell edges via round(i * n / grid) so remainder strips (image size not divisible
+    # by grid) are covered instead of silently dropped; empty cells (grid > size) score 0.
+    row_edges = [round(i * h / grid) for i in range(grid + 1)]
+    col_edges = [round(i * w / grid) for i in range(grid + 1)]
+    scored = []
+    for r in range(grid):
+        for c in range(grid):
+            cell = deltas[row_edges[r]:row_edges[r + 1], col_edges[c]:col_edges[c + 1]]
+            d = float(cell.mean()) if cell.size else 0.0
+            if d >= min_delta and row_edges[r + 1] > row_edges[r] and col_edges[c + 1] > col_edges[c]:
+                scored.append((d, r, c))
+    scored.sort(reverse=True)
+    return [Region(col_edges[c], row_edges[r], col_edges[c + 1], row_edges[r + 1], round(d, 2))
+            for d, r, c in scored][:max_regions]
 
 
 def grid_regions(test: bytes, grid: int = 2) -> list[Region]:
     """Quadrants fallback when no template exists (e.g. raw phone frame)."""
+    if grid < 1:
+        raise ValueError(f"grid must be >= 1, got {grid}")
     shot = _gray(test)
     h, w = shot.shape
     ch, cw = h // grid, w // grid
@@ -94,8 +111,13 @@ def crop_bytes(test: bytes, region: Region, pad: int = 12, edge: int = CROP_EDGE
     _, Image = _np_pil()
     image = Image.open(io.BytesIO(test))
     W, H = image.size
-    box = (max(0, region.x1 - pad), max(0, region.y1 - pad),
-           min(W, region.x2 + pad), min(H, region.y2 + pad))
+    # Normalize inverted coords defensively, then clamp; a fully-outside region has no crop.
+    x_lo, x_hi = min(region.x1, region.x2), max(region.x1, region.x2)
+    y_lo, y_hi = min(region.y1, region.y2), max(region.y1, region.y2)
+    box = (max(0, x_lo - pad), max(0, y_lo - pad),
+           min(W, x_hi + pad), min(H, y_hi + pad))
+    if box[2] <= box[0] or box[3] <= box[1]:
+        raise ValueError(f"region {region.bbox} lies fully outside image {W}x{H}; nothing to crop")
     buf = io.BytesIO()
     image.crop(box).resize((edge, edge), Image.LANCZOS).convert("RGB").save(
         buf, format="JPEG", quality=92)
@@ -142,15 +164,23 @@ def align_to_template(test: bytes, template: bytes) -> bytes:
 
 
 def parse_annotations(text: str) -> list[dict]:
-    """DeepPCB lines 'x1 y1 x2 y2 code' (commas or spaces) -> dicts with bbox + code."""
+    """DeepPCB lines 'x1 y1 x2 y2 code' (commas or spaces) -> dicts with bbox + code.
+
+    Malformed lines are skipped with a warning (never silently dropped) so data
+    loss is visible to the caller.
+    """
     out = []
-    for line in text.splitlines():
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        if not line.strip():
+            continue
         parts = line.replace(",", " ").split()
         if len(parts) != 5:
+            warnings.warn(f"annotation line {lineno} skipped (expected 5 fields): {line!r}", stacklevel=2)
             continue
         try:
             x1, y1, x2, y2, code = (int(p) for p in parts)
         except ValueError:
+            warnings.warn(f"annotation line {lineno} skipped (non-integer fields): {line!r}", stacklevel=2)
             continue
         out.append({"x1": x1, "y1": y1, "x2": x2, "y2": y2, "code": code})
     return out
@@ -161,9 +191,15 @@ def detections_from_regions(regions, board_id: str, defect_type: str, confidence
                             frame_source: str = "template_diff") -> list[DefectDetection]:
     """Region proposals -> contract detections, once a classifier has labelled the crop.
     Pass low classifier confidence through honestly — engine's policy gate holds (<0.5)."""
-    return [DefectDetection(board_id=board_id, defect_type=defect_type, confidence=confidence,
-                            bbox=r.bbox, nearest_silkscreen=nearest_silkscreen, cv_class=cv_class,
-                            frame_source=frame_source) for r in regions]
+    dets = []
+    for i, r in enumerate(regions):
+        try:
+            dets.append(DefectDetection(board_id=board_id, defect_type=defect_type, confidence=confidence,
+                                        bbox=r.bbox, nearest_silkscreen=nearest_silkscreen, cv_class=cv_class,
+                                        frame_source=frame_source))
+        except ValueError as e:  # includes pydantic ValidationError
+            raise ValueError(f"detections_from_regions: region {i} {r.bbox} invalid: {e}") from e
+    return dets
 
 
 def detections_from_annotations(annotations: list[dict], board_id: str, confidence: float = 1.0,
@@ -178,6 +214,9 @@ def detections_from_annotations(annotations: list[dict], board_id: str, confiden
         if a["code"] not in code_map:
             raise ValueError(f"unknown DeepPCB code {a['code']} — extend DEEPPCB_CODE_TO_CV_CLASS, never drop silently")
         cv = code_map[a["code"]]
+        if cv not in family_map:
+            raise ValueError(f"cv_class {cv!r} (code {a['code']}) has no IPC family mapping "
+                             f"— extend CV_CLASS_TO_FAMILY, never drop silently")
         dets.append(DefectDetection(board_id=board_id, defect_type=family_map[cv],
                                     cv_class=cv, confidence=confidence,
                                     bbox=[a["x1"], a["y1"], a["x2"], a["y2"]],

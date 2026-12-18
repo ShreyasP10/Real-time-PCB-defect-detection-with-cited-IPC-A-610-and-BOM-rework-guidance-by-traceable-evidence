@@ -19,7 +19,12 @@ class SpatialBOMMapper:
     def __init__(self, geometry: BoardGeometry, placements: list[ComponentPlacement],
                  max_radius_mm: float = 6.0):
         self.geometry = geometry
-        self.placements = [p for p in placements if p.board_id == geometry.board_id]
+        # Sorted so equidistant-placement ties resolve deterministically (designator, then x/y).
+        self.placements = sorted(
+            (p for p in placements if str(p.board_id).strip().upper() == str(geometry.board_id).strip().upper()),
+            key=lambda p: (p.designator, p.x_mm, p.y_mm))
+        if max_radius_mm < 0:
+            raise ValueError(f"max_radius_mm must be >= 0, got {max_radius_mm}")
         self.max_radius_mm = max_radius_mm
 
     def bbox_to_mm(self, bbox: list[int]) -> tuple[float, float]:
@@ -27,14 +32,18 @@ class SpatialBOMMapper:
         x1, y1, x2, y2 = g.board_roi_px or [0, 0, g.image_width_px, g.image_height_px]
         cx = (bbox[0] + bbox[2]) / 2.0
         cy = (bbox[1] + bbox[3]) / 2.0
-        u = (cx - x1) / max(1.0, (x2 - x1))
-        v = (cy - y1) / max(1.0, (y2 - y1))
+        # Clamp into the board: a bbox centre outside the ROI is a capture/alignment
+        # error and must not extrapolate to phantom off-board coordinates.
+        u = min(1.0, max(0.0, (cx - x1) / max(1.0, (x2 - x1))))
+        v = min(1.0, max(0.0, (cy - y1) / max(1.0, (y2 - y1))))
         x_mm = u * g.board_width_mm
         y_mm = (1.0 - v) * g.board_height_mm if g.origin == "bottom_left" else v * g.board_height_mm
         return round(x_mm, 2), round(y_mm, 2)
 
     def nearest_component(self, x_mm: float, y_mm: float, layer: str = "top"
                           ) -> tuple[ComponentPlacement | None, float | None]:
+        if layer not in ("top", "bottom"):
+            raise ValueError(f"layer must be 'top' or 'bottom', got {layer!r}")
         best, best_d = None, float("inf")
         for p in self.placements:
             if p.layer != layer:

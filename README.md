@@ -51,13 +51,14 @@ silkscreen label (`OCR: U4`). Output is packaged into one JSON contract — `Def
 ```
 
 **03 · Core RAG Engine** (`pcb_rag_core/` — the part built here, Stage 03 in the image)
-`retriever.py` runs **three filtered lookups per detection**, never one broad search:
+`retriever.py` runs **four filtered lookups per detection**, never one broad search:
 
 | Lookup | Filter | Answers |
 |---|---|---|
 | 1. BOM & Schematics | `doc_type="bom"`, `board_id`, `designator` | what part is this? (U4 = AMS1117 3.3V LDO, Pin1=GND, Pin2=VOUT) |
 | 2. IPC-A-610 Rules | `doc_type="ipc_rule"`, `defect_type` | pass / rework / reject? (§5.2.4 bridging = REWORK_REQUIRED) |
 | 3. Repair Logs | `doc_type="repair_log"`, `board_id`, `defect_type` | proven root cause + fix (flux, 2.0 mm copper braid @330 °C) |
+| 4. Corrections | `doc_type="correction"`, `board_id`, `defect_type` | inspector-learned rules (subordinate to IPC/BOM — never override them) |
 
 `indexer.py` stores these in ChromaDB with that metadata (in-memory fallback if ChromaDB absent).
 `engine.py` gives detection + the 3 retrieved sets to an LLM (Gemini, structured JSON) under strict
@@ -74,7 +75,7 @@ steps, citations to verify before touching the board.
 ```bash
 pip install -r requirements.txt   # only pydantic needed for offline mock mode
 python pcb_rag_core/run_test.py   # 3 mock phone/YOLO detections -> grounded reports
-python -m pytest tests/ -q        # 6 tests
+python -m pytest tests/ -q        # full test suite (some tests skip without optional cv2/google-genai deps)
 # live LLM: set GEMINI_API_KEY=... then re-run run_test.py
 ```
 
@@ -99,6 +100,9 @@ python -m pytest tests/ -q        # 6 tests
 
 ```python
 from pcb_rag_core import PCBKnowledgeIndexer, PCBContextRetriever, PCBRagEngine, DefectDetection
+from pcb_rag_core.sample_kb import SAMPLE_DOCS
+indexer = PCBKnowledgeIndexer(use_chroma=False)
+indexer.ingest_documents(SAMPLE_DOCS)  # your real KB: BOM CSV / IPC / logs via ingest.py
 engine = PCBRagEngine(PCBContextRetriever(indexer.collection))
 report = engine.diagnose(DefectDetection(board_id="SENSOR-NODE-V2", defect_type="solder_bridge",
                        confidence=0.94, bbox=[412,288,455,320], nearest_silkscreen="U4"))

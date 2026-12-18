@@ -1,9 +1,27 @@
 """Metadata-tagged vector store. ChromaDB if installed, else in-memory fallback (same API)."""
-import math, re
+import logging, math, os, re
 from collections import Counter
+from pathlib import Path
+
+try:
+    from schemas import KBDocument
+except ImportError:
+    from .schemas import KBDocument
+
+logger = logging.getLogger(__name__)
 
 
-def _tokens(t): return re.findall(r"[a-z0-9]+", t.lower())
+def _tokens(t): return re.findall(r"[a-z0-9]+", str(t).lower())
+
+
+def _resolve_persist_dir(persist_dir: str | None) -> Path:
+    """Explicit arg > $CHROMA_PERSIST_DIR > <repo-root>/pcb_chroma_db (CWD-independent)."""
+    if persist_dir:
+        return Path(persist_dir).expanduser()
+    env = os.getenv("CHROMA_PERSIST_DIR")
+    if env:
+        return Path(env).expanduser()
+    return Path(__file__).resolve().parent.parent / "pcb_chroma_db"
 
 
 class _MemoryCollection:
@@ -11,35 +29,58 @@ class _MemoryCollection:
     def __init__(self): self.docs = {}  # id -> (text, metadata)
 
     def upsert(self, ids, documents, metadatas):
-        for i, d, m in zip(ids, documents, metadatas): self.docs[i] = (d, m)
+        for i, d, m in zip(ids, documents, metadatas):
+            if i in self.docs:
+                logger.warning("upsert overwriting existing doc id=%r", i)
+            self.docs[i] = (d, m)
 
     def _match(self, meta, where):
         if not where: return True
-        if "$and" in where: return all(self._match(meta, w) for w in where["$and"])
-        return all(meta.get(k) == v for k, v in where.items())
+        meta = meta or {}
+        for k, v in where.items():
+            if k == "$and":
+                if not all(self._match(meta, w) for w in v): return False
+            elif k == "$or":
+                if not any(self._match(meta, w) for w in v): return False
+            elif isinstance(v, dict):  # per-field operators: $in/$nin/$eq/$ne
+                actual = meta.get(k)
+                if "$in" in v and actual not in v["$in"]: return False
+                if "$nin" in v and actual in v["$nin"]: return False
+                if "$eq" in v and actual != v["$eq"]: return False
+                if "$ne" in v and actual == v["$ne"]: return False
+            elif meta.get(k) != v:
+                return False
+        return True
 
     def query(self, query_texts, n_results=2, where=None):
-        q, qtok = query_texts[0], Counter(_tokens(query_texts[0]))
+        if not query_texts:
+            raise ValueError("query_texts must contain at least one query")
+        if n_results < 0:
+            raise ValueError(f"n_results must be >= 0, got {n_results}")
+        qtok = Counter(_tokens(query_texts[0]))
         scored = []
         for did, (text, meta) in self.docs.items():
             if not self._match(meta, where): continue
             dtok = Counter(_tokens(text + " " + did))
             score = sum(qtok[t] * dtok.get(t, 0) for t in qtok) / (1 + math.sqrt(sum(dtok.values())))
             scored.append((score, did, text, meta))
-        scored.sort(reverse=True)
+        scored.sort(key=lambda s: s[0], reverse=True)
         top = scored[:n_results]
         return {"ids": [[s[1] for s in top]], "documents": [[s[2] for s in top]],
-                "metadatas": [[s[3] for s in top]], "distances": [[1 - s[0] / 10 for s in top]]}
+                "metadatas": [[s[3] for s in top]],
+                "distances": [[max(0.0, 1 - s[0] / 10) for s in top]]}
 
 
 class PCBKnowledgeIndexer:
-    def __init__(self, persist_dir: str = "./pcb_chroma_db", use_chroma: bool | None = None):
+    def __init__(self, persist_dir: str | None = None, use_chroma: bool | None = None):
         self.backend = "memory"
+        self.persist_dir = _resolve_persist_dir(persist_dir)
         if use_chroma is not False:
             try:
                 import chromadb
                 from chromadb.utils import embedding_functions
-                client = chromadb.PersistentClient(path=persist_dir)
+                self.persist_dir.mkdir(parents=True, exist_ok=True)
+                client = chromadb.PersistentClient(path=str(self.persist_dir))
                 self.collection = client.get_or_create_collection(
                     name="pcb_engineering_kb",
                     embedding_function=embedding_functions.DefaultEmbeddingFunction(),
@@ -47,12 +88,36 @@ class PCBKnowledgeIndexer:
                 self.backend = "chromadb"
                 return
             except Exception as e:
-                print(f"[indexer] ChromaDB unavailable ({type(e).__name__}), using in-memory fallback.")
+                if use_chroma is True:  # caller explicitly demanded persistent ChromaDB
+                    raise RuntimeError(
+                        f"ChromaDB requested (use_chroma=True) but unavailable: "
+                        f"{type(e).__name__}: {e}. Install chromadb + sentence-transformers, "
+                        f"or pass use_chroma=False/None for the in-memory backend."
+                    ) from e
+                # Auto mode: fall back LOUDLY — in-memory KB is not persistent across restarts.
+                logger.warning("ChromaDB unavailable (%s: %s); using IN-MEMORY fallback — "
+                               "KB will NOT persist. Install chromadb + sentence-transformers "
+                               "(DefaultEmbeddingFunction dependency) for persistent KB.",
+                               type(e).__name__, e)
+        else:
+            logger.info("In-memory backend selected (use_chroma=False) — KB will NOT persist.")
         self.collection = _MemoryCollection()
 
     def ingest_documents(self, docs: list[dict]) -> int:
-        """docs: [{id, text, metadata:{doc_type, board_id, defect_type, designator}}]"""
-        self.collection.upsert(ids=[d["id"] for d in docs],
-                               documents=[d["text"] for d in docs],
-                               metadatas=[d["metadata"] for d in docs])
-        return len(docs)
+        """docs: [{id, text, metadata:{doc_type, board_id, defect_type, designator}}]
+
+        Each doc is validated/normalized via KBDocument (required metadata keys,
+        board_id upper-cased, designator upper-cased, doc/defect types lower-cased)
+        so retrieval filters match regardless of caller casing. Raises
+        pydantic.ValidationError with the offending doc context on bad input.
+        """
+        if not docs:
+            return 0
+        validated = []
+        for d in docs:
+            doc = KBDocument.model_validate(d)
+            validated.append({"id": doc.id, "text": doc.text, "metadata": doc.metadata})
+        self.collection.upsert(ids=[d["id"] for d in validated],
+                               documents=[d["text"] for d in validated],
+                               metadatas=[d["metadata"] for d in validated])
+        return len(validated)
