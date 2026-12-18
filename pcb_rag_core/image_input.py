@@ -104,6 +104,99 @@ def _label_to_detection(board_id, label: CropLabel, bbox, tokens, frame_source):
                            frame_source=frame_source)
 
 
+_SCHEMA_DESIGNATOR_RE = re.compile(r"^[A-Z]{1,3}[0-9]{1,4}[A-Z]?$")
+
+
+def parse_crop_spec(spec, image_size: tuple[int, int]):
+    """Crop spec -> (name|None, Region, designator|None).
+
+    Forms: "x1,y1,x2,y2" (px), "name:x1,y1,x2,y2", fractions if all values <=1.0
+    ("U2:0.59,0.34,0.79,0.72"), or dict {"name":..., "box":[...], "designator":"U2"}.
+    Coordinates are clamped to the image; degenerate boxes raise ValueError.
+    """
+    name = designator = None
+    if isinstance(spec, dict):
+        name = spec.get("name")
+        designator = spec.get("designator")
+        raw = spec.get("box")
+    else:
+        s = str(spec).strip()
+        if ":" in s:
+            name, s = s.split(":", 1)
+            name = name.strip() or None
+        raw = s
+    try:
+        vals = [float(v) for v in raw] if isinstance(raw, (list, tuple)) else \
+            [float(v) for v in str(raw).replace(",", " ").split()]
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"invalid crop spec {spec!r}: expected 4 numbers: {e}") from e
+    if len(vals) != 4:
+        raise ValueError(f"invalid crop spec {spec!r}: expected 4 coordinates, got {len(vals)}")
+    W, H = image_size
+    if max(vals) <= 1.0:
+        vals = [vals[0] * W, vals[1] * H, vals[2] * W, vals[3] * H]
+    x1, y1 = min(W, max(0, round(vals[0]))), min(H, max(0, round(vals[1])))
+    x2, y2 = min(W, max(0, round(vals[2]))), min(H, max(0, round(vals[3])))
+    if x2 <= x1 or y2 <= y1:
+        raise ValueError(f"invalid crop spec {spec!r}: degenerate/empty box after clamping to {image_size}")
+    if designator is None and name and _SCHEMA_DESIGNATOR_RE.match(str(name).strip().upper()):
+        designator = str(name).strip().upper()
+    elif designator is not None:
+        designator = str(designator).strip().upper()
+        if not _SCHEMA_DESIGNATOR_RE.match(designator):
+            designator = None
+    return name, Region(x1, y1, x2, y2), designator
+
+
+def detections_from_crops(image, board_id: str, crops, *, classifier=None,
+                          assumed_defect_type: str | None = None, assumed_confidence: float = 0.9,
+                          assumed_severity: str | None = None, ocr=None) -> list[DefectDetection]:
+    """Inspect specific areas only: each crop is classified at zoom level, tight box
+    mapped back to full-image px, zone designator attached when the crop names one."""
+    if classifier is None and assumed_defect_type is None:
+        raise ValueError("detections_from_crops needs a classifier= callable or assumed_defect_type=")
+    if assumed_defect_type is not None:
+        if CV_CLASS_TO_FAMILY.get(assumed_defect_type, assumed_defect_type) not in (
+                "solder_bridge", "missing_component", "hairline_scratch"):
+            raise ValueError(f"assumed_defect_type {assumed_defect_type!r} is not a known defect family/cv_class")
+        if assumed_severity not in (None, "cosmetic", "minor", "major", "critical"):
+            raise ValueError(f"assumed_severity {assumed_severity!r} invalid")
+    img = _read_bytes(image)
+    try:
+        size = _image_size(img)
+        parsed = [parse_crop_spec(c, size) for c in crops]
+    except FileNotFoundError:
+        raise
+    except Exception as e:
+        raise ValueError(f"could not read image/crop spec: {type(e).__name__}: {e}") from e
+    tokens = None
+    if ocr is not None:
+        try:
+            tokens = ocr(img)
+        except Exception as e:
+            logger.warning("OCR failed (%s: %s); continuing without silkscreen labels", type(e).__name__, e)
+    dets = []
+    for name, region, designator in parsed:
+        try:
+            if classifier is not None:
+                label = classifier(crop_bytes(img, region), region)
+            else:
+                label = CropLabel(defect_type=assumed_defect_type, cv_class=assumed_defect_type,
+                                  confidence=assumed_confidence, severity=assumed_severity)
+            bbox = _tight_bbox(label.box, region, size) if label.box else region.bbox
+            det = _label_to_detection(board_id, label, bbox, tokens,
+                                      f"crop:{name}" if name else "crop")
+            if det is not None and designator:
+                det = det.model_copy(update={"nearest_silkscreen": designator})
+            if det is not None:
+                dets.append(det)
+        except Exception as e:  # per-crop isolation, same as quadrant mode
+            logger.warning("crop %r classification failed (%s: %s); crop skipped",
+                           name or region.bbox, type(e).__name__, e)
+            continue
+    return dets
+
+
 def detections_from_image(image, board_id: str, *, template=None, classifier=None,
                           assumed_defect_type: str | None = None, assumed_confidence: float = 0.9,
                           assumed_severity: str | None = None, ocr=None, full_frame: bool = False,
@@ -243,9 +336,21 @@ class YoloCropClassifier:
 
 
 def inspect_image(image, board_id: str, inspector, **kwargs):
-    """Photo -> detections -> BoardDiagnosisReport (board_serial via kwargs pop)."""
+    """Photo -> detections -> BoardDiagnosisReport (board_serial via kwargs pop).
+    crops=[...] inspects only those areas (see detections_from_crops)."""
     board_serial = kwargs.pop("board_serial", None)
-    dets = detections_from_image(image, board_id, **kwargs)
+    crops = kwargs.pop("crops", None)
+    if crops:
+        if kwargs.get("template") is not None or kwargs.get("full_frame"):
+            raise ValueError("crops= cannot combine with template=/full_frame=")
+        dets = detections_from_crops(image, board_id, crops,
+                                     classifier=kwargs.get("classifier"),
+                                     assumed_defect_type=kwargs.get("assumed_defect_type"),
+                                     assumed_confidence=kwargs.get("assumed_confidence", 0.9),
+                                     assumed_severity=kwargs.get("assumed_severity"),
+                                     ocr=kwargs.get("ocr"))
+    else:
+        dets = detections_from_image(image, board_id, **kwargs)
     return inspector.inspect_board(board_id, dets, board_serial=board_serial)
 
 
@@ -291,6 +396,9 @@ def main(argv=None) -> int:
     ap.add_argument("--assume-defect-type", default=None,
                     help="label every changed region as this family (demo when no classifier weights)")
     ap.add_argument("--weights", default=None, help="YOLO weights .pt used as crop classifier")
+    ap.add_argument("--crop", action="append", dest="crops", default=None,
+                    help="inspect only this area at zoom level; repeatable. Format: [name:]x1,y1,x2,y2 "
+                         "(px, or 0..1 fractions). E.g. --crop U2:0.59,0.34,0.79,0.72")
     ap.add_argument("--ocr", action="store_true", help="attach nearest silkscreen designator via OCR (paddleocr/easyocr if installed)")
     ap.add_argument("--cpl", default=None, help="pick-and-place CSV for spatial designator mapping")
     ap.add_argument("--serial", default=None)
@@ -313,8 +421,8 @@ def main(argv=None) -> int:
         inspector = BoardInspector(eng, spatial_mappers=mappers)
         report = inspect_image(args.image, args.board_id, inspector, template=args.template,
                                classifier=classifier, assumed_defect_type=args.assume_defect_type,
-                               ocr=make_ocr() if args.ocr else None,
-                               full_frame=bool(args.weights and not args.template),
+                               ocr=make_ocr() if args.ocr else None, crops=args.crops,
+                               full_frame=bool(args.weights and not args.template and not args.crops),
                                board_serial=args.serial)
     except (SystemExit, KeyboardInterrupt):
         raise

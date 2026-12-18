@@ -116,6 +116,10 @@ python -m pcb_rag_core.image_input board.jpg --board-id SENSOR-NODE-V2 \
     --template golden.jpg --weights best.pt --cpl picks.csv   # -> BoardDiagnosisReport JSON
 # no weights/template handy? quadrant crops + assumed label (demo):
 python -m pcb_rag_core.image_input board.jpg --board-id SENSOR-NODE-V2 --assume-defect-type solder_bridge
+
+# crop-to-area: inspect only specific joint areas at zoom level (designator from zone name):
+python -m pcb_rag_core.image_input board.jpg --board-id SENSOR-NODE-V2 --weights best.pt \
+    --crop "U2:450,190,600,400" --crop "U1:0.41,0.38,0.62,0.64"
 ```
 
 **Status:** Stage 03 (core RAG) implemented & verified, incl. SolderSight-reference lessons
@@ -170,4 +174,4 @@ Residual risks (accepted, local-tool scope): only load trusted YOLO `.pt` weight
 
 **Loop 4** (image-path polish, `tests/test_audit_loop4.py`): `RuntimeWarning` on `python -m pcb_rag_core.image_input` fixed via PEP-562 lazy package imports; quadrant detections now carry **tight boxes** (classifier box mapped crop→image px) instead of whole-quadrant bboxes; weights mode without template now runs **full-frame detection** (all instances, tight boxes — verified 5/5 solder bridges on a downloaded populated-board photo); CLI gained `--ocr` (lazy PaddleOCR/EasyOCR if installed, designator attached by nearest token); mock marks family-level logs explicitly when the designator is unknown.
 
-Verify: `python -m pytest tests/ -q` → 87 passed, 1 skipped · `python eval/run_eval.py` → 28/28 PASS, FER 0.0%.
+Verify: `python -m pytest tests/ -q` → 91 passed, 1 skipped · `python eval/run_eval.py` → 28/28 PASS, FER 0.0%.

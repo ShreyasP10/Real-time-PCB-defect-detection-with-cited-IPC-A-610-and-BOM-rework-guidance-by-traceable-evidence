@@ -36,7 +36,7 @@ __all__ = ["DefectDetection", "DiagnosisReport", "Citation",
            "PCBKnowledgeIndexer", "PCBContextRetriever", "PCBRagEngine", "apply_policy_gate", "verify_citations",
            "Region", "changed_regions", "grid_regions", "detections_from_regions",
            "align_to_template", "CropLabel", "YoloCropClassifier",
-           "detections_from_image", "inspect_image",
+           "detections_from_image", "detections_from_crops", "inspect_image", "parse_crop_spec",
            "docs_from_bom_csv", "docs_from_text",
            "docs_from_pdf", "docs_from_file", "ingest_cpl_csv",
            "SpatialBOMMapper", "BoardInspector", "bbox_iou", "nms_detections",
@@ -45,7 +45,8 @@ __all__ = ["DefectDetection", "DiagnosisReport", "Citation",
 # Lazy image_input exports (PEP 562): eager import here makes
 # `python -m pcb_rag_core.image_input` emit a RuntimeWarning (module already in
 # sys.modules when run as __main__). Attribute access still works identically.
-_LAZY_IMAGE_INPUT = {"CropLabel", "YoloCropClassifier", "detections_from_image", "inspect_image"}
+_LAZY_IMAGE_INPUT = {"CropLabel", "YoloCropClassifier", "detections_from_image",
+                     "detections_from_crops", "inspect_image", "parse_crop_spec"}
 
 
 def __getattr__(name):

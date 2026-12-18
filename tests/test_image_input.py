@@ -5,7 +5,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "pcb_rag_core")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import pytest
 from engine import PCBRagEngine
-from image_input import CropLabel, YoloCropClassifier, detections_from_image, inspect_image
+from image_input import (CropLabel, YoloCropClassifier, detections_from_crops,
+                         detections_from_image, inspect_image, parse_crop_spec)
 from indexer import PCBKnowledgeIndexer
 from retriever import PCBContextRetriever
 from sample_kb import SAMPLE_DOCS
@@ -122,3 +123,46 @@ def test_cli_image_to_report(tmp_path):
     assert out.returncode == 0, out.stderr
     rep = json.loads(out.stdout)
     assert rep["board_disposition"] == "rework" and rep["findings"]
+
+
+# --- Crop-to-area inspection ---
+def test_parse_crop_spec_px_fraction_name_and_dict():
+    name, region, des = parse_crop_spec("U2:450,190,600,400", (762, 559))
+    assert (name, region.bbox, des) == ("U2", [450, 190, 600, 400], "U2")
+    name, region, des = parse_crop_spec("U2:0.59,0.34,0.79,0.72", (762, 559))
+    assert region.bbox == [450, 190, 602, 402] and des == "U2"
+    name, region, des = parse_crop_spec({"name": "pins", "box": [1, 2, 50, 60], "designator": "u1"}, (762, 559))
+    assert (name, region.bbox, des) == ("pins", [1, 2, 50, 60], "U1")
+    with pytest.raises(ValueError):
+        parse_crop_spec("U1:10,10,5,20", (100, 100))  # degenerate
+
+
+def test_detections_from_crops_tight_box_and_designator():
+    clf = lambda c, r: CropLabel(defect_type="solder_bridge", confidence=0.9, box=(240, 240, 480, 480))
+    dets = detections_from_crops(_png(), "SENSOR-NODE-V2", ["U4:0,0,320,320"], classifier=clf)
+    assert len(dets) == 1 and dets[0].nearest_silkscreen == "U4"
+    assert dets[0].bbox == [166, 166, 332, 332]  # tight box, not the whole crop
+    assert dets[0].frame_source == "crop:U4"
+
+
+def test_inspect_image_crops_end_to_end(tmp_path):
+    rep = inspect_image(_png(), "SENSOR-NODE-V2", _inspector(),
+                        crops=["U2:450,190,600,400"],
+                        classifier=lambda c, r: CropLabel(defect_type="missing_component", confidence=0.9))
+    assert rep.board_disposition == "rework"
+    assert rep.findings[0].detection.nearest_silkscreen == "U2"
+    assert rep.findings[0].detection.frame_source == "crop:U2"
+
+
+def test_cli_crop_mode(tmp_path):
+    pytest.importorskip("PIL.Image")
+    shot = tmp_path / "shot.png"; shot.write_bytes(_png())
+    root = os.path.join(os.path.dirname(__file__), "..")
+    out = subprocess.run([sys.executable, "-m", "pcb_rag_core.image_input", str(shot),
+                          "--board-id", "SENSOR-NODE-V2",
+                          "--crop", "U4:0,0,320,320", "--assume-defect-type", "solder_bridge"],
+                         cwd=root, capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr
+    rep = json.loads(out.stdout)
+    assert rep["board_disposition"] == "rework"
+    assert rep["findings"][0]["detection"]["nearest_silkscreen"] == "U4"
