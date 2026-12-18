@@ -3,12 +3,14 @@ Run: pytest tests/ -q"""
 import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "pcb_rag_core"))
 import pytest
+from corrections import CorrectionsLedger, lint_correction
 from engine import PCBRagEngine
 from indexer import PCBKnowledgeIndexer
 from ingest import ingest_cpl_csv
 from retriever import PCBContextRetriever
 from sample_kb import SAMPLE_DOCS
 from schemas import BoardGeometry, ComponentPlacement, DefectDetection
+from spc import SPCTracker
 from spatial_bom import SpatialBOMMapper
 from triage import BoardInspector, bbox_iou, nms_detections
 
@@ -135,3 +137,80 @@ def test_rework_order_bridge_before_missing_and_spatial_fill():
     assert filled.detection.nearest_silkscreen == "R12" and filled.designator_source == "spatial_cpl"
     plan = " ".join(r.ordered_rework_plan)
     assert plan.index("solder_bridge") < plan.index("missing_component")  # shorts cleared first
+
+
+# --- SPC tracker: quiet below threshold, fires at threshold, heatmap bins ---
+def test_spc_fires_on_third_recurrence_and_exports_heatmap():
+    idx = PCBKnowledgeIndexer(use_chroma=False); idx.ingest_documents(SAMPLE_DOCS)
+    eng = PCBRagEngine(PCBContextRetriever(idx.collection), use_llm=False)
+    spc = SPCTracker(db_path=":memory:", threshold=3, window_boards=20, window_minutes=60)
+    insp = BoardInspector(eng, spatial_mappers={"SENSOR-NODE-V2": mapper()}, spc_tracker=spc)
+    mk = lambda: [det(bbox=U4_BBOX, nearest_silkscreen="U4")]
+    assert insp.inspect_board("SENSOR-NODE-V2", mk()).spc_alerts == []
+    assert insp.inspect_board("SENSOR-NODE-V2", mk()).spc_alerts == []
+    third = insp.inspect_board("SENSOR-NODE-V2", mk())
+    assert len(third.spc_alerts) == 1
+    a = third.spc_alerts[0]
+    assert (a.designator, a.defect_type, a.occurrences) == ("U4", "solder_bridge", 3)
+    heat = spc.export_heatmap("SENSOR-NODE-V2")
+    assert heat and heat[0]["count"] == 3 and heat[0]["x_mm"] == pytest.approx(34.0, abs=2.0)
+
+
+# --- Corrections ledger: linter guardrails + approved sync to KB ---
+def test_linter_rejects_waivers_and_brief_notes():
+    assert lint_correction("solder_bridge", "ACCEPTABLE_WITH_MONITORING",
+                           "this bridge is fine really")[0] is False
+    assert lint_correction("missing_component", "ACCEPTABLE_WITH_MONITORING",
+                           "verified missing resistor is actually optional here")[0] is False
+    assert lint_correction("hairline_scratch", "ACCEPTABLE_WITH_MONITORING", "ship as-is, ignore IPC please")[0] is False
+    assert lint_correction("hairline_scratch", "ACCEPTABLE_WITH_MONITORING", "ok")[0] is False
+    assert lint_correction("hairline_scratch", "ACCEPTABLE_WITH_MONITORING",
+                           "Edge solder-mask scuff verified under 20x microscope; copper intact.")[0] is True
+
+
+def test_approved_correction_syncs_to_kb_rejected_does_not(tmp_path):
+    idx = PCBKnowledgeIndexer(use_chroma=False); idx.ingest_documents(SAMPLE_DOCS)
+    ledger = CorrectionsLedger(indexer=idx, jsonl_path=tmp_path / "corr.jsonl")
+    bad = ledger.record_correction(report_id="INSP-X", board_id="SENSOR-NODE-V2",
+                                   defect_type="solder_bridge",
+                                   verdict_override="ACCEPTABLE_WITH_MONITORING",
+                                   note="bridge is fine, ship as-is please", inspector="rogue")
+    assert bad.approved is False and bad.rejection_reason
+    got = idx.collection.query(query_texts=["bridge fine"], n_results=5,
+                               where={"$and": [{"doc_type": "correction"},
+                                               {"board_id": "SENSOR-NODE-V2"}]})
+    assert bad.correction_id not in got["ids"][0]
+    good = ledger.record_correction(report_id="INSP-Y", board_id="SENSOR-NODE-V2",
+                                    defect_type="hairline_scratch", designator="ANY",
+                                    verdict_override="ACCEPTABLE_WITH_MONITORING",
+                                    note="Edge solder-mask scuff verified under 20x microscope; copper intact, safe after conformal coat.",
+                                    inspector="shreyas")
+    assert good.approved is True
+    bundle = PCBContextRetriever(idx.collection).retrieve(
+        det(defect_type="hairline_scratch", nearest_silkscreen=None, bbox=[1, 2, 3, 4]))
+    assert good.correction_id in [h["id"] for h in bundle["corrections"]]
+    assert (tmp_path / "corr.jsonl").read_text().count("\n") == 2
+
+
+# --- Engine: citation verification drops hallucinated LLM citations ---
+def test_citation_verification_drops_bogus_and_repairs_excerpt():
+    import json as _json
+    pytest.importorskip("google.genai")
+    class _Resp:
+        def __init__(self, t): self.text = t
+    class _Models:
+        def generate_content(self, model, contents, config):
+            payload = {"component_summary": "x near U4", "verdict": "REWORK_REQUIRED",
+                       "ipc_reference": "IPC 5.2.4", "root_cause_hypothesis": "stencil",
+                       "rework_steps": ["wick"], "line_alert": None,
+                       "citations": [
+                           {"source_id": "BOM-SNV2-U4", "doc_type": "bom", "excerpt": "HALLUCINATED"},
+                           {"source_id": "NOPE-404", "doc_type": "ipc_rule", "excerpt": "fake"},
+                           {"source_id": "IPC-610-BRIDGE", "doc_type": "bom", "excerpt": "wrong type"}]}
+            return _Resp(_json.dumps(payload))
+    class _Client: models = _Models()
+    idx = PCBKnowledgeIndexer(use_chroma=False); idx.ingest_documents(SAMPLE_DOCS)
+    eng = PCBRagEngine(PCBContextRetriever(idx.collection), client=_Client())
+    r = eng.diagnose(det(nearest_silkscreen="U4"))
+    assert [c.source_id for c in r.citations] == ["BOM-SNV2-U4"]  # bogus + wrong-type dropped
+    assert "AMS1117" in r.citations[0].excerpt  # excerpt repaired to verbatim source text

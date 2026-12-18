@@ -78,10 +78,29 @@ class PCBRagEngine:
             out.append(f"[{group.upper()}]\n{body}")
         return "\n\n".join(out)
 
+    @staticmethod
+    def _verify_citations(report: DiagnosisReport, bundle) -> DiagnosisReport:
+        """Citation verification patch: drop hallucinated citations, repair excerpts.
+
+        A citation survives only if its source_id was actually retrieved and its
+        doc_type matches the bundle metadata; excerpt is reset to the real source
+        text ([:240]) so every emitted citation is verbatim-checkable.
+        """
+        real = {h["id"]: h for items in bundle.values() for h in items}
+        kept = []
+        for c in report.citations:
+            hit = real.get(c.source_id)
+            if hit is None or hit["metadata"].get("doc_type", "") != c.doc_type:
+                continue
+            kept.append(Citation(source_id=c.source_id, doc_type=c.doc_type,
+                                 excerpt=hit["text"][:240]))
+        report.citations = kept
+        return report
+
     def diagnose(self, detection: DefectDetection) -> DiagnosisReport:
         bundle = self.retriever.retrieve(detection)
         report = self._llm(detection, bundle) if self.use_llm else self._mock(detection, bundle)
-        return apply_policy_gate(detection, report)
+        return apply_policy_gate(detection, self._verify_citations(report, bundle))
 
     # --- LLM path ---
     def _llm(self, detection, bundle):
@@ -105,8 +124,10 @@ class PCBRagEngine:
         log = b["repair_logs"][0]["text"] if b["repair_logs"] else ""
         corr = b["corrections"][0]["text"] if b.get("corrections") else ""
         # Verdict comes from the IPC family rule only — never from a correction/log
-        # (authority hierarchy). Raw cv_class 'open' = severed conductor -> REJECT.
+        # (authority hierarchy). Raw cv_class: 'open' = severed conductor -> REJECT;
+        # 'mousebite'/'pinhole' = conductor damage -> REWORK (never the superficial pass).
         verdict = ("REJECT" if d.cv_class == "open"
+                   else "REWORK_REQUIRED" if d.cv_class in ("mousebite", "pinhole")
                    else "ACCEPTABLE_WITH_MONITORING" if (d.defect_type == "hairline_scratch" and "superficial" in ipc.lower()
                    and "sever" not in ipc.split("superficial")[0][-80:].lower())
                    else "REWORK_REQUIRED" if d.defect_type != "hairline_scratch" else "REJECT")
