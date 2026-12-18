@@ -14,15 +14,36 @@ except ImportError:
 MIN_CONFIDENCE = 0.5
 
 
-def apply_policy_gate(detection: DefectDetection, report: DiagnosisReport) -> DiagnosisReport:
+def verify_citations(report: DiagnosisReport, bundle) -> DiagnosisReport:
+    """Citation verification: drop hallucinated citations, repair excerpts to verbatim source.
+
+    A citation survives only if its source_id was actually retrieved and its doc_type
+    matches bundle metadata; excerpt is reset to the real source text ([:240]).
+    """
+    real = {h["id"]: h for items in bundle.values() for h in items}
+    kept = []
+    for c in report.citations:
+        hit = real.get(c.source_id)
+        if hit is None or hit["metadata"].get("doc_type", "") != c.doc_type:
+            continue
+        kept.append(Citation(source_id=c.source_id, doc_type=c.doc_type, excerpt=hit["text"][:240]))
+    report.citations = kept
+    return report
+
+
+def apply_policy_gate(detection: DefectDetection, report: DiagnosisReport, bundle=None) -> DiagnosisReport:
     """Deterministic post-check on any (LLM or mock) report. Mutates+returns report.
 
+    - If bundle (retrieved context) is given, citations are verified first — a
+      hallucinated ipc_rule citation therefore cannot satisfy the rule below.
     - disposition is always derived from verdict, never trusted from the LLM.
     - confidence < MIN_CONFIDENCE (incl. the [0.25, 0.50) band from a real template-diff
       delta): verdict -> HOLD_FOR_HUMAN_REVIEW, whatever was proposed. Never pass on doubt.
     - ACCEPTABLE_WITH_MONITORING additionally requires an ipc_rule citation; without one
       it escalates to REWORK_REQUIRED.
     """
+    if bundle is not None:
+        report = verify_citations(report, bundle)
     def _alert(note: str) -> None:
         report.line_alert = f"{report.line_alert} {note}" if report.line_alert else note
 
@@ -78,29 +99,12 @@ class PCBRagEngine:
             out.append(f"[{group.upper()}]\n{body}")
         return "\n\n".join(out)
 
-    @staticmethod
-    def _verify_citations(report: DiagnosisReport, bundle) -> DiagnosisReport:
-        """Citation verification patch: drop hallucinated citations, repair excerpts.
-
-        A citation survives only if its source_id was actually retrieved and its
-        doc_type matches the bundle metadata; excerpt is reset to the real source
-        text ([:240]) so every emitted citation is verbatim-checkable.
-        """
-        real = {h["id"]: h for items in bundle.values() for h in items}
-        kept = []
-        for c in report.citations:
-            hit = real.get(c.source_id)
-            if hit is None or hit["metadata"].get("doc_type", "") != c.doc_type:
-                continue
-            kept.append(Citation(source_id=c.source_id, doc_type=c.doc_type,
-                                 excerpt=hit["text"][:240]))
-        report.citations = kept
-        return report
+    _verify_citations = staticmethod(verify_citations)
 
     def diagnose(self, detection: DefectDetection) -> DiagnosisReport:
         bundle = self.retriever.retrieve(detection)
         report = self._llm(detection, bundle) if self.use_llm else self._mock(detection, bundle)
-        return apply_policy_gate(detection, self._verify_citations(report, bundle))
+        return apply_policy_gate(detection, report, bundle=bundle)
 
     # --- LLM path ---
     def _llm(self, detection, bundle):
@@ -126,11 +130,22 @@ class PCBRagEngine:
         # Verdict comes from the IPC family rule only — never from a correction/log
         # (authority hierarchy). Raw cv_class: 'open' = severed conductor -> REJECT;
         # 'mousebite'/'pinhole' = conductor damage -> REWORK (never the superficial pass).
-        verdict = ("REJECT" if d.cv_class == "open"
-                   else "REWORK_REQUIRED" if d.cv_class in ("mousebite", "pinhole")
-                   else "ACCEPTABLE_WITH_MONITORING" if (d.defect_type == "hairline_scratch" and "superficial" in ipc.lower()
-                   and "sever" not in ipc.split("superficial")[0][-80:].lower())
-                   else "REWORK_REQUIRED" if d.defect_type != "hairline_scratch" else "REJECT")
+        # Severity-aware (mock heuristic): hairline ACCEPTABLE only for explicitly
+        # cosmetic + superficial marks; major/critical -> REJECT; otherwise REWORK.
+        superficial_ok = ("superficial" in ipc.lower()
+                          and "sever" not in ipc.split("superficial")[0][-80:].lower())
+        if d.cv_class == "open":
+            verdict = "REJECT"
+        elif d.cv_class in ("mousebite", "pinhole"):
+            verdict = "REWORK_REQUIRED"
+        elif d.defect_type != "hairline_scratch":
+            verdict = "REWORK_REQUIRED"
+        elif d.severity in ("major", "critical"):
+            verdict = "REJECT"
+        elif d.severity == "cosmetic" and superficial_ok:
+            verdict = "ACCEPTABLE_WITH_MONITORING"
+        else:
+            verdict = "REWORK_REQUIRED"
         m = re.search(r"[Rr]ework:?\s*(.+)", log, re.S)
         step_list = [s.strip().rstrip(".") for s in m.group(1).split(", ") if s.strip()] if m else \
             (["Inspect under magnification and confirm conductor damage before deciding scrap vs rework.",

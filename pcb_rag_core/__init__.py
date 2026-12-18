@@ -6,7 +6,7 @@ try:
                          CorrectionRecord, DefectDetection, DefectFinding,
                          DiagnosisReport, SPCAlert, Citation)
     from corrections import CorrectionsLedger, lint_correction
-    from engine import PCBRagEngine, apply_policy_gate
+    from engine import PCBRagEngine, apply_policy_gate, verify_citations
     from indexer import PCBKnowledgeIndexer
     from ingest import docs_from_bom_csv, docs_from_file, docs_from_pdf, docs_from_text, ingest_cpl_csv
     from retriever import PCBContextRetriever
@@ -20,7 +20,7 @@ except ImportError:  # package-style import
                           CorrectionRecord, DefectDetection, DefectFinding,
                           DiagnosisReport, SPCAlert, Citation)
     from .corrections import CorrectionsLedger, lint_correction
-    from .engine import PCBRagEngine, apply_policy_gate
+    from .engine import PCBRagEngine, apply_policy_gate, verify_citations
     from .indexer import PCBKnowledgeIndexer
     from .ingest import docs_from_bom_csv, docs_from_file, docs_from_pdf, docs_from_text, ingest_cpl_csv
     from .retriever import PCBContextRetriever
@@ -33,7 +33,7 @@ except ImportError:  # package-style import
 __all__ = ["DefectDetection", "DiagnosisReport", "Citation",
            "BoardDiagnosisReport", "BoardGeometry", "ComponentPlacement",
            "CorrectionRecord", "DefectFinding", "SPCAlert",
-           "PCBKnowledgeIndexer", "PCBContextRetriever", "PCBRagEngine", "apply_policy_gate",
+           "PCBKnowledgeIndexer", "PCBContextRetriever", "PCBRagEngine", "apply_policy_gate", "verify_citations",
            "Region", "changed_regions", "grid_regions", "detections_from_regions",
            "align_to_template", "docs_from_bom_csv", "docs_from_text",
            "docs_from_pdf", "docs_from_file", "ingest_cpl_csv",

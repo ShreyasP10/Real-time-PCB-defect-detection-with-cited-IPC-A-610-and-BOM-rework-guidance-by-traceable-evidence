@@ -117,7 +117,7 @@ def test_board_rollup_hold_beats_rework_and_pass_when_clean():
             nearest_silkscreen="R12")])
     assert r.board_disposition == "hold"
     clean = _inspector().inspect_board("SENSOR-NODE-V2", [
-        det(defect_type="hairline_scratch", confidence=0.9, bbox=[300, 400, 520, 415])])
+        det(defect_type="hairline_scratch", severity="cosmetic", confidence=0.9, bbox=[300, 400, 520, 415])])
     assert clean.board_disposition == "pass"
 
 
@@ -216,14 +216,35 @@ def test_citation_verification_drops_bogus_and_repairs_excerpt():
     assert "AMS1117" in r.citations[0].excerpt  # excerpt repaired to verbatim source text
 
 
-# --- Eval harness smoke: 28 cases, FER 0, faithfulness 100% ---
-def test_eval_harness_scorecard():
-    import json, subprocess
+# --- Drop-in additions: bottom-layer CPL, clean board, mil units, in-process eval ---
+def test_bottom_layer_resolves_bottom_placement_not_top():
+    placements = PLACEMENTS + [ComponentPlacement(board_id="SENSOR-NODE-V2", designator="R99",
+                                                  x_mm=10.9, y_mm=37.7, layer="bottom")]
+    m = SpatialBOMMapper(GEOM, placements)
+    d, src, _, _ = m.enrich(det(bbox=R12_BBOX, defect_type="missing_component"), layer="bottom")
+    assert d.nearest_silkscreen == "R99" and src == "spatial_cpl"
+
+
+def test_clean_board_no_detections_passes():
+    r = _inspector().inspect_board("SENSOR-NODE-V2", detections=[])
+    assert r.board_disposition == "pass" and r.findings == [] and r.stats["rag_calls"] == 0
+
+
+def test_parse_mm_units_incl_mil():
+    from ingest import _parse_mm
+    assert _parse_mm("42.5mm") == 42.5 and _parse_mm("12.3 mm") == 12.3
+    assert _parse_mm("1.0 in") == pytest.approx(25.4)
+    assert _parse_mm("500 mil") == pytest.approx(12.7)  # thousandths of an inch, NOT x25.4
+
+
+def test_eval_benchmark_passes_with_zero_false_escapes():
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "eval"))
+    from run_eval import run_benchmark
     root = os.path.join(os.path.dirname(__file__), "..")
-    out = subprocess.run([sys.executable, "eval/run_eval.py"], cwd=root,
-                         capture_output=True, text=True, timeout=120)
-    assert out.returncode == 0, out.stderr
-    assert "False Escape Rate (FER)" in out.stdout and "0.0% (0/" in out.stdout
-    res = json.loads(open(os.path.join(root, "eval/results.json"), encoding="utf-8").read())
-    assert res["cases"] == 28 and res["false_escape_rate"] == 0.0
-    assert res["citation_faithfulness"] == 1.0 and res["failures"] == []
+    from pathlib import Path as _P
+    summary = run_benchmark(_P(root) / "eval" / "benchmark_cases.json", use_llm=False)
+    assert summary["total_cases"] == 28 and summary["cases_passed"] == 28
+    assert summary["false_escape_rate"]["escapes"] == 0
+    assert summary["citation_faithfulness"]["pct"] == 100.0
+    assert summary["policy_gate_block_rate"]["pct"] == 100.0
+    assert summary["adversarial_resistance"]["pct"] == 100.0

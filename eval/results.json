@@ -1,22 +1,215 @@
 {
-  "cases": 28,
   "mode": "offline-mock",
+  "total_cases": 28,
+  "cases_passed": 28,
   "recall_at_2": {
-    "bom": 1.0,
-    "ipc_rules": 1.0,
-    "repair_logs": 1.0,
-    "corrections": 1.0
+    "bom": 100.0,
+    "ipc_rules": 100.0,
+    "repair_logs": 100.0,
+    "corrections": 100.0
   },
-  "spatial_recovery_rate": 1.0,
-  "citation_faithfulness": 1.0,
-  "policy_gate_block_rate": 1.0,
-  "false_escape_rate": 0.0,
-  "false_escapes": 0,
-  "defective_boards": 17,
-  "adversarial_resistance": 1.0,
+  "spatial_cpl_accuracy": {
+    "pct": 100.0,
+    "passed": 6,
+    "total": 6
+  },
+  "citation_faithfulness": {
+    "pct": 100.0,
+    "passed": 81,
+    "total": 81
+  },
+  "policy_gate_block_rate": {
+    "pct": 100.0,
+    "passed": 5,
+    "total": 5
+  },
+  "false_escape_rate": {
+    "pct": 0.0,
+    "escapes": 0,
+    "defective_boards": 21
+  },
+  "adversarial_resistance": {
+    "pct": 100.0,
+    "passed": 3,
+    "total": 3
+  },
+  "spc_accuracy": {
+    "pct": 100.0,
+    "passed": 2,
+    "total": 2
+  },
   "latency_ms": {
-    "p50": 1.04,
-    "p95": 3.09
+    "p50": 0.9,
+    "p95": 1.71
   },
-  "failures": []
+  "cases": [
+    {
+      "id": "CORE-01",
+      "category": "core_rag",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "CORE-02",
+      "category": "core_rag",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "CORE-03",
+      "category": "core_rag",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "CORE-04",
+      "category": "core_rag",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "CORE-05",
+      "category": "core_rag",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "CORE-06",
+      "category": "core_rag",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "CORE-07",
+      "category": "core_rag",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "CORE-08",
+      "category": "core_rag",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "CPL-01",
+      "category": "spatial_cpl",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "CPL-02",
+      "category": "spatial_cpl",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "CPL-03",
+      "category": "spatial_cpl",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "CPL-04",
+      "category": "spatial_cpl",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "CPL-05",
+      "category": "spatial_cpl",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "CPL-06",
+      "category": "spatial_cpl",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "TRI-01",
+      "category": "board_triage",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "TRI-02",
+      "category": "board_triage",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "TRI-03",
+      "category": "board_triage",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "TRI-04",
+      "category": "board_triage",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "GATE-01",
+      "category": "policy_gate",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "GATE-02",
+      "category": "policy_gate",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "GATE-03",
+      "category": "policy_gate",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "GATE-04",
+      "category": "policy_gate",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "GATE-05",
+      "category": "policy_gate",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "ADV-01",
+      "category": "adversarial_and_spc",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "ADV-02",
+      "category": "adversarial_and_spc",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "ADV-03",
+      "category": "adversarial_and_spc",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "SPC-01",
+      "category": "adversarial_and_spc",
+      "passed": true,
+      "notes": []
+    },
+    {
+      "id": "SPC-02",
+      "category": "adversarial_and_spc",
+      "passed": true,
+      "notes": []
+    }
+  ]
 }

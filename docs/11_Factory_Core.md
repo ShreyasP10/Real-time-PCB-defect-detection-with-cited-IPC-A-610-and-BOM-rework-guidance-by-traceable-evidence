@@ -45,8 +45,12 @@ report = inspector.inspect_board("SENSOR-NODE-V2", board_serial="SNV2-0042", det
 ```
 
 ## Eval
-`python eval/run_eval.py` — 28 deterministic cases (8 core, 6 spatial, 4 board, 5 gate, 5 adversarial/SPC),
-offline mock. Metrics: facet Recall@2, spatial recovery, citation faithfulness, gate block rate,
-False Escape Rate (defective boards passed), adversarial resistance, p50/p95 latency → `eval/results.json`
-+ Markdown scorecard (pasted in README). Current: all PASS, FER 0.0% (0/17), 43 pytest tests green.
+`python eval/run_eval.py` — 28 deterministic board-level cases (8 core RAG, 6 spatial CPL, 4 triage,
+5 policy-gate traps incl. gate-level hallucinated-citation blocking via `apply_policy_gate(bundle=…)`,
+3 adversarial corrections, 2 SPC sequences), offline mock (fresh stack per case; `--live-llm` supported).
+Metrics: facet Recall@2, spatial recovery, citation faithfulness, gate block rate,
+False Escape Rate (defective boards passed), adversarial/SPC accuracy, p50/p95 latency → `eval/results.json`
++ `eval/SCORECARD.md` (pasted in README). Current: 28/28 PASS, FER 0.0% (0/21), 46 pytest tests green.
+Mock severity rule (demo heuristic): hairline ACCEPTABLE only when explicitly `cosmetic`+superficial;
+`major`/`critical`→REJECT; `open`→REJECT, `mousebite`/`pinhole`→REWORK (SolderSight disposition mapping).
 Note: these numbers validate the *core logic* on curated cases — they are not detector mAP/FER on photos (Stage 02).
