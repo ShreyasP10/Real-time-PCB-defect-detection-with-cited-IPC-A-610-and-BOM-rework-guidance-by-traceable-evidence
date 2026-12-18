@@ -46,6 +46,12 @@ def test_ingested_bom_is_retrievable(tmp_path):
 
 
 # --- Text/PDF ingestion ---
+def test_text_chunking_rejects_nonpositive_max_chars():
+    with pytest.raises(ValueError):
+        docs_from_text("hello world", source_id="X", doc_type="ipc_rule",
+                       board_id="ALL", defect_type="solder_bridge", max_chars=0)
+
+
 def test_text_chunking_respects_max_and_ids(tmp_path):
     text = "\n\n".join(["word " * 40] * 6)  # ~1200+ chars of paragraphs
     docs = docs_from_text(text, source_id="IPC-X", doc_type="ipc_rule",

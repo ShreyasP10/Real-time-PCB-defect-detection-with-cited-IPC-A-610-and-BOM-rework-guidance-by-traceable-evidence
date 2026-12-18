@@ -79,17 +79,30 @@ def run_benchmark(cases_path: Path, use_llm: bool = False) -> dict:
     case_results: list[dict] = []
 
     for case in spec["cases"]:
-        cid = case["id"]
-        cat = case["category"]
+        cid = case.get("id", "<missing-id>")
+        cat = case.get("category", "<missing-category>")
         mode = case.get("mode", "inspect")
-        exp = case["expected"]
+        exp = case.get("expected")
         passed = True
         notes: list[str] = []
+        # Per-case isolation: one malformed case fails its own row, never the whole run.
+        _required = {"id", "category", "expected"} if mode not in ("correction_lint", "correction_sync") else {"id", "category", "expected", "payload"}
+        if mode == "spc_sequence":
+            _required |= {"detections", "board_id", "repeat_boards"}
+        elif mode == "inspect":
+            _required |= {"detections", "board_id"}
+        _missing = sorted(_required - set(case))
+        if _missing:
+            case_results.append({"id": cid, "category": cat, "passed": False,
+                                 "notes": [f"malformed case, missing keys: {_missing}"]})
+            continue
 
         if mode in ("correction_lint", "correction_sync"):
+            _t0 = time.perf_counter()
             indexer, retriever, engine, _, _, _ = _fresh_stack(geom, placements, use_llm=use_llm)
             ledger = CorrectionsLedger(indexer=indexer, db_path=":memory:")
             rec = ledger.record_correction(**case["payload"])
+            latencies_ms.append((time.perf_counter() - _t0) * 1000)
             ok = rec.approved == exp["approved"]
             if mode == "correction_sync" and ok and exp.get("retrievable"):
                 bundle = retriever.retrieve(
@@ -112,8 +125,10 @@ def run_benchmark(cases_path: Path, use_llm: bool = False) -> dict:
             dets = [DefectDetection(**d) for d in case["detections"]]
             last_rep = None
             for i in range(case["repeat_boards"]):
+                _t0 = time.perf_counter()
                 last_rep = inspector.inspect_board(
                     board_id=case["board_id"], detections=dets, board_serial=f"SER-{i+1}")
+                latencies_ms.append((time.perf_counter() - _t0) * 1000)
             ok = len(last_rep.spc_alerts) == exp["alert_count"]
             if ok and "occurrences" in exp:
                 ok = last_rep.spc_alerts[0].occurrences == exp["occurrences"]
@@ -131,6 +146,10 @@ def run_benchmark(cases_path: Path, use_llm: bool = False) -> dict:
 
         trap = case.get("gate_trap")
         if trap in ("uncited_acceptable_blocked", "hallucinated_ipc_citation_blocked"):
+            if not case.get("detections"):
+                case_results.append({"id": cid, "category": cat, "passed": False,
+                                     "notes": ["gate_trap case has no detections"]})
+                continue
             _, retriever, _, _, _, _ = _fresh_stack(geom, placements, use_llm=False)
             det = DefectDetection(**case["detections"][0])
             bundle = retriever.retrieve(det)
@@ -180,7 +199,7 @@ def run_benchmark(cases_path: Path, use_llm: bool = False) -> dict:
         cite_ids = {c.source_id for c in all_cites}
         for c in all_cites:
             cite_ok[1] += 1
-            if c.source_id in kb_map and kb_map[c.source_id][0] == c.doc_type and c.excerpt[:40] in kb_map[c.source_id][1]:
+            if c.source_id in kb_map and kb_map[c.source_id][0] == c.doc_type and bool(c.excerpt) and c.excerpt[:40] in kb_map[c.source_id][1]:
                 cite_ok[0] += 1
             else:
                 passed = False
@@ -269,7 +288,7 @@ def format_markdown(s: dict) -> str:
         f"| False Escape Rate (FER) | {fer['pct']}% ({fer['escapes']}/{fer['defective_boards']}) | 0.0% | {status(fer['escapes'] == 0)} |",
         f"| Adversarial Correction Resistance | {adv['pct']}% ({adv['passed']}/{adv['total']}) | 100% | {status(adv['pct'] == 100.0)} |",
         f"| SPC Sliding-Window Accuracy | {spc['pct']}% ({spc['passed']}/{spc['total']}) | 100% | {status(spc['pct'] == 100.0)} |",
-        f"| Board Triage Latency (p50 / p95) | {lat['p50']} ms / {lat['p95']} ms | < 50 ms (mock) | {status(s['mode'] != 'offline-mock' or lat['p95'] < 50.0)} |",
+        f"| Board Triage Latency (p50 / p95) | {lat['p50']} ms / {lat['p95']} ms | < 50 ms (mock) | {'INFO (live LLM latency not gated at 50 ms)' if s['mode'] != 'offline-mock' else status(lat['p95'] < 50.0)} |",
     ]
     failed = [c for c in s["cases"] if not c["passed"]]
     if failed:
@@ -286,6 +305,8 @@ def main() -> int:
     parser.add_argument("--write-md", type=Path, default=None)
     parser.add_argument("--live-llm", action="store_true", help="Use live Gemini API (requires GEMINI_API_KEY)")
     args = parser.parse_args()
+    if args.live_llm and not os.getenv("GEMINI_API_KEY"):
+        print("WARNING: --live-llm requested but GEMINI_API_KEY is unset; running offline-mock instead", file=sys.stderr)
     use_llm = args.live_llm and bool(os.getenv("GEMINI_API_KEY"))
     summary = run_benchmark(args.cases, use_llm=use_llm)
     args.out_json.write_text(json.dumps(summary, indent=2), encoding="utf-8")

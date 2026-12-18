@@ -4,3 +4,8 @@ __pycache__/
 pcb_chroma_db/
 .env
 *.db
+*.db-wal
+*.db-shm
+*.sqlite3
+corrections.jsonl
+corrections.jsonl.1

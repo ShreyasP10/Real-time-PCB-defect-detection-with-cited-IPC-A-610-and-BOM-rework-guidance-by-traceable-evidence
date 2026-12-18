@@ -1,5 +1,5 @@
 # 07 — Test Plan
-Maps SRD FR/NFR (02) → cases. `run_test.py` = smoke/e2e-mock; `tests/` = pytest suite (to add).
+Maps SRD FR/NFR (02) → cases. `run_test.py` = smoke/e2e-mock; `tests/` = pytest suite (`test_core.py` TC-01…09, `test_factory_core.py`, `test_framework_completion.py`, `test_soldersight_ref.py`; TC-10 CV gates await the Stage-02 detector).
 
 ## 1. Levels
 | Level | What | Tool |

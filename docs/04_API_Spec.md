@@ -24,6 +24,8 @@ Rules: `confidence ∈ [0,1]`; `bbox` = `[x1,y1,x2,y2]` pixels, `x2>x1, y2>y1`; 
 
 Live-stream rule: CV runs per frame; RAG runs **once per confirmed defect event**, not per frame.
 
+**Security requirements before the app layer ships:** `POST /kb/ingest` and any corrections-ledger writes **must require authentication** (unauthenticated KB writes = poisoned rework advice at scale); report text (`rework_steps`, `line_alert`, summaries) must be rendered as plain text, never HTML (stored-XSS via KB/LLM-controlled text).
+
 ## 3. Errors
 | HTTP | Case | Body |
 |---|---|---|

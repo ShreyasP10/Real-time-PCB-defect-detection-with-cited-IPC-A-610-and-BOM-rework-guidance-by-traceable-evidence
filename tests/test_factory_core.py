@@ -121,11 +121,18 @@ def test_board_rollup_hold_beats_rework_and_pass_when_clean():
     assert clean.board_disposition == "pass"
 
 
-def test_rag_cache_dedupes_identical_calls_but_not_gate_bucket():
-    r = _inspector().inspect_board("SENSOR-NODE-V2", [
+def test_rag_cache_keys_on_exact_bbox_and_confidence():
+    # Identical detections dedupe (via NMS here); far-apart detections must NOT share a
+    # cached report — bbox/confidence are part of the report text (regression: cache key
+    # previously omitted bbox and bucketed confidence, mixing up locations).
+    same = _inspector().inspect_board("SENSOR-NODE-V2", [
         det(bbox=[412, 288, 455, 320], nearest_silkscreen="U4"),
-        det(bbox=[600, 600, 630, 630], nearest_silkscreen="U4")])  # same key, far apart (no NMS)
-    assert r.stats["after_nms"] == 2 and r.stats["rag_calls"] == 1
+        det(bbox=[412, 288, 455, 320], nearest_silkscreen="U4")])
+    assert same.stats["after_nms"] == 1 and same.stats["rag_calls"] == 1
+    far = _inspector().inspect_board("SENSOR-NODE-V2", [
+        det(bbox=[412, 288, 455, 320], nearest_silkscreen="U4"),
+        det(bbox=[600, 600, 630, 630], nearest_silkscreen="U4")])  # different location -> own call
+    assert far.stats["after_nms"] == 2 and far.stats["rag_calls"] == 2
 
 
 def test_rework_order_bridge_before_missing_and_spatial_fill():
@@ -235,6 +242,38 @@ def test_parse_mm_units_incl_mil():
     assert _parse_mm("42.5mm") == 42.5 and _parse_mm("12.3 mm") == 12.3
     assert _parse_mm("1.0 in") == pytest.approx(25.4)
     assert _parse_mm("500 mil") == pytest.approx(12.7)  # thousandths of an inch, NOT x25.4
+    assert _parse_mm("1,234.5") == pytest.approx(1234.5)  # thousands separator honoured
+    assert _parse_mm("1e3") == pytest.approx(1000.0)      # scientific notation honoured
+    with pytest.raises(ValueError):
+        _parse_mm("42.5xyz")  # trailing junk rejected, not silently truncated
+    with pytest.raises(ValueError):
+        _parse_mm("")
+
+
+def test_spc_duplicate_id_idempotent_and_config_validation():
+    from schemas import DefectFinding, DiagnosisReport
+    spc = SPCTracker(db_path=":memory:", threshold=3)
+    d = det(bbox=[1, 1, 9, 9], nearest_silkscreen="U4")
+    rep = DiagnosisReport(component_summary="x", verdict="REWORK_REQUIRED", ipc_reference="x",
+                          root_cause_hypothesis="x", rework_steps=["x"])
+    f = DefectFinding(detection=d, report=rep, board_xy_mm=(10.0, 20.0))
+    assert spc.record_and_check("INSP-1", "SENSOR-NODE-V2", None, [f], now_epoch=1000.0) == []
+    # Replay of the same inspection_id: idempotent no-op, no IntegrityError, no double-count.
+    assert spc.record_and_check("INSP-1", "SENSOR-NODE-V2", None, [f], now_epoch=1000.0) == []
+    assert spc.export_heatmap("SENSOR-NODE-V2")[0]["count"] == 1
+    with pytest.raises(ValueError):
+        spc.export_heatmap("SENSOR-NODE-V2", bin_mm=0)
+    with pytest.raises(ValueError):
+        SPCTracker(db_path=":memory:", threshold=0)
+    with pytest.raises(ValueError):
+        SPCTracker(db_path=":memory:", window_boards=-1)
+
+
+def test_cpl_bad_row_skipped_not_fatal(tmp_path):
+    p = _write(tmp_path, "mixed.csv", "Designator,PosX,PosY,Layer,Rotation\nU4,10,20,Top,0\nR1,,5,Top,0\nR2,30,40,Top,90\n")
+    with pytest.warns(UserWarning, match="skipping row"):
+        rows = ingest_cpl_csv(p, "B")
+    assert [r["designator"] for r in rows] == ["U4", "R2"]  # good rows survive the bad one
 
 
 def test_eval_benchmark_passes_with_zero_false_escapes():

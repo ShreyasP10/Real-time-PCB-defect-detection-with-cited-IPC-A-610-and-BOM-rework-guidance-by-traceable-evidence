@@ -48,6 +48,31 @@ def test_all_six_deeppcb_codes_map_and_unknown_raises():
         detections_from_annotations([{"x1": 0, "y1": 0, "x2": 1, "y2": 1, "code": 9}], "B")
 
 
+def test_region_validation_and_changed_regions_guards():
+    with pytest.raises(ValueError):
+        Region(50, 50, 10, 10)  # inverted
+    with pytest.raises(ValueError):
+        Region(-1, 0, 10, 10)   # negative origin
+    with pytest.raises(ValueError):
+        changed_regions(b"", b"", grid=0)
+
+
+def test_changed_regions_covers_right_edge_strip():
+    Image = pytest.importorskip("PIL.Image")
+    pytest.importorskip("numpy")
+    def png(size, black_rect=None):
+        img = Image.new("L", size, 255)
+        if black_rect:
+            for yy in range(black_rect[1], black_rect[3]):
+                for xx in range(black_rect[0], black_rect[2]):
+                    img.putpixel((xx, yy), 0)
+        buf = io.BytesIO(); img.save(buf, format="PNG"); return buf.getvalue()
+    # 641px wide, defect extending into the final columns that grid=8 integer
+    # division used to drop (old cells ended at x=640, never covering 640..641).
+    regions = changed_regions(png((641, 641)), png((641, 641), (600, 100, 641, 200)), grid=8)
+    assert regions and regions[0].x2 == 641
+
+
 def test_regions_to_detections():
     dets = detections_from_regions([Region(10, 20, 30, 40, 9.5)], "B1", "solder_bridge", 0.8)
     assert dets[0].bbox == [10, 20, 30, 40] and dets[0].frame_source == "template_diff"

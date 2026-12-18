@@ -9,7 +9,8 @@ python pcb_rag_core/run_test.py    # 3 mock detections -> cited reports (memory 
 | Var | Required | Purpose |
 |---|---|---|
 | `GEMINI_API_KEY` | live mode only | unset ⇒ mock engine (NFR-03) |
-| (future) `CHROMA_PERSIST_DIR` | no | default `./pcb_chroma_db` |
+| `CHROMA_PERSIST_DIR` | no | Chroma persist dir (explicit `persist_dir=` arg wins; default is repo-root `pcb_chroma_db/`, CWD-independent) |
+| `GEMINI_MODEL` | no | Gemini model override (default `gemini-2.5-flash`) |
 
 ## 3. Future app deployment
 FastAPI `POST /inspect` (04) on laptop/server on shop LAN (phone same Wi-Fi) or cloud; phone = mobile web page (WebRTC or photo upload). Dockerize api+Chroma volume; CV model artifact versioned with eval report (mAP/FER) attached — **no model ships without its eval numbers** (05).

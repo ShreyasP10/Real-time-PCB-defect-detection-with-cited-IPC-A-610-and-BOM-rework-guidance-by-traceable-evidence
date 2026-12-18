@@ -15,7 +15,7 @@ eval/run_eval.py ─► Recall@2 / Spatial recovery / Faithfulness / FER / gate-
 | Module | Role |
 |---|---|
 | `spatial_bom.py` + `ingest.ingest_cpl_csv` | KiCad/Altium/JLCPCB pick-and-place → `ComponentPlacement`; aligned-image bbox px→board mm (ROI + origin aware); nearest component within `max_radius_mm` (default 6mm — beyond that a defect stays unattributed); OCR vs CPL reconciliation (`ocr`/`spatial_cpl`/`ocr_and_cpl`/`ocr_cpl_conflict`; conflict trusts CPL only ≤2.5mm, else keeps OCR and flags) |
-| `triage.py` `BoardInspector` | class-aware IoU NMS (merged counts kept), spatial enrichment, within-board RAG cache keyed by `(board, family, cv_class, designator, severity, conf>=0.5 bucket)`, deterministic rollup, rework plan ordered bridge→scratch→missing (clear shorts first) |
+| `triage.py` `BoardInspector` | class-aware IoU NMS (merged counts kept), spatial enrichment, within-board RAG cache keyed by `(board, family, cv_class, designator, severity, confidence, bbox)` — exact detection identity, so different locations/confidences never share a report, deterministic rollup, rework plan ordered bridge→scratch→missing (clear shorts first) |
 | `spc.py` `SPCTracker` | SQLite `inspections`+`defect_events`; sliding window (last N boards OR T minutes): same designator+defect on ≥threshold distinct boards ⇒ `SPCAlert`; `export_heatmap()` bins coords (2mm) for golden-board overlay |
 | `corrections.py` `CorrectionsLedger` | write-time IPC linter: non-waivable families (`solder_bridge`, `missing_component`) can't be downgraded to ACCEPTABLE; waiver language rejected; brief notes rejected; approved rules upserted to KB as `doc_type="correction"` (subordinate in engine hierarchy, 06 §5) |
 
@@ -50,7 +50,7 @@ report = inspector.inspect_board("SENSOR-NODE-V2", board_serial="SNV2-0042", det
 3 adversarial corrections, 2 SPC sequences), offline mock (fresh stack per case; `--live-llm` supported).
 Metrics: facet Recall@2, spatial recovery, citation faithfulness, gate block rate,
 False Escape Rate (defective boards passed), adversarial/SPC accuracy, p50/p95 latency → `eval/results.json`
-+ `eval/SCORECARD.md` (pasted in README). Current: 28/28 PASS, FER 0.0% (0/21), 46 pytest tests green.
++ `eval/SCORECARD.md` (pasted in README). Current: 28/28 PASS, FER 0.0% (0/21); pytest suite green (44 passed, 5 skipped without optional cv2/google-genai deps).
 Mock severity rule (demo heuristic): hairline ACCEPTABLE only when explicitly `cosmetic`+superficial;
 `major`/`critical`→REJECT; `open`→REJECT, `mousebite`/`pinhole`→REWORK (SolderSight disposition mapping).
 Note: these numbers validate the *core logic* on curated cases — they are not detector mAP/FER on photos (Stage 02).

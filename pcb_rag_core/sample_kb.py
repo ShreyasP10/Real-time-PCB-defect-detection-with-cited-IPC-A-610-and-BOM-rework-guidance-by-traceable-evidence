@@ -1,4 +1,9 @@
-"""Starter KB. Replace with CSV BOM / PDF datasheet ingestion (docs/06_RAG_Design.md)."""
+"""Starter KB. Replace with CSV BOM / PDF datasheet ingestion (docs/06_RAG_Design.md).
+
+WARNING: the IPC-A-610 texts below are short starter excerpts for development/demo
+only. Validate every section number and criterion against the shop's licensed
+IPC-A-610 edition before any production sign-off (see docs/01 §8, docs/09 risks).
+"""
 
 SAMPLE_DOCS = [
     {"id": "BOM-SNV2-U4",
