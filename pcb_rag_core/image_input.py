@@ -93,7 +93,12 @@ def detections_from_image(image, board_id: str, *, template=None, classifier=Non
         raise
     except Exception as e:  # PIL UnidentifiedImageError (a SyntaxError!) etc. -> clear contract error
         raise ValueError(f"could not read image/template (corrupt or unsupported format): {type(e).__name__}: {e}") from e
-    tokens = ocr(img) if ocr is not None else None
+    tokens = None
+    if ocr is not None:
+        try:
+            tokens = ocr(img)
+        except Exception as e:  # OCR down must not lose the board: detections proceed unlabeled
+            logger.warning("OCR failed (%s: %s); continuing without silkscreen labels", type(e).__name__, e)
     if classifier is None and assumed_defect_type is None:
         raise ValueError("detections_from_image needs a classifier= callable "
                          "(see YoloCropClassifier) or assumed_defect_type=")

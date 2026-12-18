@@ -166,4 +166,6 @@ Two audit loops run 2026-12-18 (`tests/test_audit_loop1.py`, 14 regression tests
 
 Residual risks (accepted, local-tool scope): only load trusted YOLO `.pt` weights (pickle inside torch.load); no size caps on CSV/PDF/image inputs (Pillow decompression warnings still apply); corrections linter is regex-based (homoglyph/spaced bypasses possible — engine hierarchy + gate remain the backstop); mock `bom_optional` keyword heuristic is demo-only.
 
-Verify: `python -m pytest tests/ -q` → 77 passed, 1 skipped · `python eval/run_eval.py` → 28/28 PASS, FER 0.0%.
+**Loop 3** (concurrency/injection/config probes, `tests/test_audit_loop3.py`): SPC `window_boards=0`/`window_minutes=0` silently disabled all alerts → now rejected at construction; prompt-injection correction notes ("ignore all previous instructions…", "disregard the IPC manual…") passed the linter → new patterns (legit "ignore the surface scuff…" still approves); OCR callable failure crashed the whole image → isolated, detections proceed unlabeled; concurrent correction JSONL appends lost records (39/40) → append moved inside ledger lock. Verified clean under 8-thread SPC replay (idempotent) and correction storms (40/40 lines).
+
+Verify: `python -m pytest tests/ -q` → 81 passed, 1 skipped · `python eval/run_eval.py` → 28/28 PASS, FER 0.0%.

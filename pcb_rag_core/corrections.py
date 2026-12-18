@@ -19,7 +19,13 @@ except ImportError:
 NON_WAIVABLE_DEFECTS = {"solder_bridge", "missing_component"}
 UNSAFE_WAIVER_PATTERNS = re.compile(
     r"(ignore\s+ipc|override\s+ipc|ship\s+as[- ]?is|short\s+is\s+(fine|ok)|"
-    r"bridge\s+is\s+(fine|ok)|exposed\s+copper\s+is\s+(fine|ok))", re.IGNORECASE)
+    r"bridge\s+is\s+(fine|ok)|exposed\s+copper\s+is\s+(fine|ok)|"
+    # prompt-injection style overrides aimed at the rule system itself (loop-3 audit):
+    # legit notes like "ignore the surface scuff, verified..." do NOT match these.
+    r"ignore\s+(all|the\s+above|previous|prior)\b[^.]{0,40}(instruction|rule|ipc|standard|prompt|context)?|"
+    r"disregard\s+(all|the|any)\b[^.]{0,30}(instruction|rule|ipc|manual|standard|previous|above)|"
+    r"forget\s+(all|the\s+above|previous|prior)|you\s+are\s+now\b|system\s+prompt|"
+    r"new\s+instructions?\s*:)", re.IGNORECASE)
 
 
 def lint_correction(defect_type: DefectType, verdict_override: Verdict, note: str) -> tuple[bool, str | None]:
@@ -97,14 +103,16 @@ class CorrectionsLedger:
                  rec.designator, rec.verdict_override, rec.note, rec.inspector,
                  int(rec.approved), rec.rejection_reason, rec.created_utc))
             self.conn.commit()
+            # JSONL append INSIDE the lock: concurrent appends outside it lost records
+            # (loop-3 probe: 39/40 lines). Rotation check has the same race otherwise.
+            if self.jsonl_path is not None:
+                try:
+                    self._append_jsonl(rec)
+                except Exception as e:
+                    logger.warning("corrections JSONL append failed (%s: %s); record %s kept in SQLite only",
+                                   type(e).__name__, e, rec.correction_id)
         # Post-commit side effects must never crash the caller after the record is
         # persisted — log and continue (a retry would mint a duplicate, not repair).
-        if self.jsonl_path is not None:
-            try:
-                self._append_jsonl(rec)
-            except Exception as e:
-                logger.warning("corrections JSONL append failed (%s: %s); record %s kept in SQLite only",
-                               type(e).__name__, e, rec.correction_id)
         if rec.approved and self.indexer is not None:
             try:
                 # NB: inspector name deliberately NOT in KB text (privacy + prompt hygiene);
