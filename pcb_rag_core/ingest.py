@@ -101,3 +101,56 @@ def docs_from_file(path, *, board_id: str, source_id: str | None = None,
     return docs_from_text(path.read_text(encoding="utf-8", errors="ignore"), source_id=sid,
                           doc_type=doc_type, board_id=board_id,
                           defect_type=defect_type, designator=designator)
+
+
+# --- CPL (pick-and-place) ingestion: KiCad / Altium / JLCPCB coordinate files ---
+_X_COLS = ("mid x", "posx", "pos x", "center-x(mm)", "center-x", "x_mm", "x")
+_Y_COLS = ("mid y", "posy", "pos y", "center-y(mm)", "center-y", "y_mm", "y")
+_LAYER_COLS = ("layer", "side")
+_ROT_COLS = ("rotation", "rot")
+_NUM_RE = re.compile(r"[-+]?\d*\.?\d+")
+
+
+def _parse_mm(raw) -> float:
+    """'42.5mm'->42.5, '12.3 mm'->12.3, '1.0 in'->25.4, '500 mil'->12.7."""
+    m = _NUM_RE.search(str(raw or ""))
+    if not m:
+        raise ValueError(f"Cannot parse coordinate from {raw!r}")
+    val, low = float(m.group(0)), str(raw).lower()
+    if "mm" in low:
+        return val
+    if "mil" in low:
+        return val * 0.0254
+    if re.search(r"\bin\b|inch", low):
+        return val * 25.4
+    return val
+
+
+def ingest_cpl_csv(path, board_id: str) -> list[dict]:
+    """Pick-and-Place CSV -> ComponentPlacement dicts (feed SpatialBOMMapper)."""
+    path = Path(path)
+    with path.open(newline="", encoding="utf-8-sig") as fh:
+        reader = csv.DictReader(fh)
+        if not reader.fieldnames:
+            return []
+        norm = {c.strip().lower(): c for c in reader.fieldnames if c}
+        des_c = next((norm[k] for k in _DESIGNATOR_COLS if k in norm), None)
+        x_c = next((norm[k] for k in _X_COLS if k in norm), None)
+        y_c = next((norm[k] for k in _Y_COLS if k in norm), None)
+        if not (des_c and x_c and y_c):
+            raise ValueError(f"{path}: CPL CSV needs designator, X, and Y columns")
+        layer_c = next((norm[k] for k in _LAYER_COLS if k in norm), None)
+        rot_c = next((norm[k] for k in _ROT_COLS if k in norm), None)
+        placements = []
+        for row in reader:
+            des = (row.get(des_c) or "").strip().upper()
+            if not des:
+                continue
+            raw_layer = (row.get(layer_c) or "top").strip().lower() if layer_c else "top"
+            placements.append({
+                "board_id": board_id, "designator": des,
+                "x_mm": _parse_mm(row[x_c]), "y_mm": _parse_mm(row[y_c]),
+                "layer": "bottom" if raw_layer.startswith("b") else "top",
+                "rotation_deg": _parse_mm(row.get(rot_c) or "0") if rot_c else 0.0,
+            })
+        return placements
