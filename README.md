@@ -92,6 +92,7 @@ python -m pytest tests/ -q        # 6 tests
 | `triage.py` | `BoardInspector`: IoU NMS, spatial enrichment, within-board RAG cache, worst-case rollup, safe rework order |
 | `spc.py` | SQLite inspection log, sliding-window drift alerts, heatmap export |
 | `corrections.py` | Inspector corrections ledger + IPC-A-610 safety linter → KB sync |
+| `image_input.py` | Image-based input: photo → template-diff/quadrant crops → classifier (JSON or YOLO weights) → detections → board report; CLI included |
 | `sample_kb.py` | starter docs: ESP32/sensor board BOM, IPC rules, repair logs |
 | `run_test.py` | harness simulating phone/YOLO detections |
 
@@ -103,6 +104,14 @@ engine = PCBRagEngine(PCBContextRetriever(indexer.collection))
 report = engine.diagnose(DefectDetection(board_id="SENSOR-NODE-V2", defect_type="solder_bridge",
                        confidence=0.94, bbox=[412,288,455,320], nearest_silkscreen="U4"))
 # -> DiagnosisReport JSON back to the phone (e.g. FastAPI POST /inspect: frame -> YOLO+OCR -> this call)
+```
+
+**Image-based input** (photo instead of hand-written JSON detections):
+```bash
+python -m pcb_rag_core.image_input board.jpg --board-id SENSOR-NODE-V2 \
+    --template golden.jpg --weights best.pt --cpl picks.csv   # -> BoardDiagnosisReport JSON
+# no weights/template handy? quadrant crops + assumed label (demo):
+python -m pcb_rag_core.image_input board.jpg --board-id SENSOR-NODE-V2 --assume-defect-type solder_bridge
 ```
 
 **Status:** Stage 03 (core RAG) implemented & verified, incl. SolderSight-reference lessons
