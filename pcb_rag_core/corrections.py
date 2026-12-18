@@ -82,6 +82,8 @@ class CorrectionsLedger:
                           verdict_override: Verdict, note: str, inspector: str,
                           designator: str = "ANY") -> CorrectionRecord:
         ok, reason = lint_correction(defect_type, verdict_override, note)
+        if ok and not str(inspector or "").strip():
+            ok, reason = False, "Inspector identity is required for an auditable correction."  # anonymous rules never enter the KB
         rec = CorrectionRecord(
             correction_id=f"CORR-{str(board_id).strip().upper()}-{uuid.uuid4().hex[:12].upper()}",
             report_id=report_id, board_id=board_id, defect_type=defect_type,

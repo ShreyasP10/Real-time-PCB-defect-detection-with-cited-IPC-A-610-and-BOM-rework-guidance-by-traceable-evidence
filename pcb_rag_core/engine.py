@@ -28,8 +28,8 @@ def verify_citations(report: DiagnosisReport, bundle) -> DiagnosisReport:
             continue
         hit = real.get(c.source_id)
         meta = (hit or {}).get("metadata") or {}
-        if hit is None or meta.get("doc_type", "") != c.doc_type:
-            continue
+        if hit is None or meta.get("doc_type", "") != c.doc_type or not str(hit.get("text", "")).strip():
+            continue  # empty-text hit would produce an invalid empty Citation excerpt
         seen.add(c.source_id)
         kept.append(Citation(source_id=c.source_id, doc_type=c.doc_type, excerpt=str(hit.get("text", ""))[:240]))
     report.citations = kept

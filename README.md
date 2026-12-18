@@ -145,3 +145,25 @@ ledger — see [docs/11](docs/11_Factory_Core.md). Deterministic eval (`python e
 | Adversarial Correction Resistance | 100.0% (3/3) | 100% | PASS |
 | SPC Sliding-Window Accuracy | 100.0% (2/2) | 100% | PASS |
 | Board Triage Latency (p50 / p95) | 0.9 ms / 1.71 ms | < 50 ms (mock) | PASS |
+
+### Audit loop (analyze → fix → test → verify → repeat)
+
+Two audit loops run 2026-12-18 (`tests/test_audit_loop1.py`, 14 regression tests). Confirmed by execution, then fixed:
+
+| Defect | Fix |
+|---|---|
+| `grid_regions` crashed on sub-grid images + dropped remainder strip | round-edge cells, empty cells skipped (`vision_adapter.py`) |
+| `changed_regions(max_regions<0)` silently dropped regions via negative slice | validate `max_regions >= 0` |
+| OCR nearest-token crashed on malformed bbox | skip malformed tokens |
+| One bad crop classifier crashed the whole image | per-region isolation + logged warning |
+| Invalid `--assume-defect-type` silently yielded `[]` (= clean board) | fail-fast validation |
+| YOLO wrapper crashed when `model.names` is a list | dict/list handling |
+| Citation verification crashed on empty-text hits | skip empty-text citations |
+| Triage `disposition=None` fallback disagreed with board validator → crash | verdict-derived fallback aligned with validator |
+| Duplicate BOM designators silently overwrote each other | warn + first row wins |
+| Anonymous inspector corrections were approved into the KB | inspector identity required by linter |
+| CLI dumped raw tracebacks for missing/corrupt images | clean `error: …` + exit 2; library raises `ValueError` |
+
+Residual risks (accepted, local-tool scope): only load trusted YOLO `.pt` weights (pickle inside torch.load); no size caps on CSV/PDF/image inputs (Pillow decompression warnings still apply); corrections linter is regex-based (homoglyph/spaced bypasses possible — engine hierarchy + gate remain the backstop); mock `bom_optional` keyword heuristic is demo-only.
+
+Verify: `python -m pytest tests/ -q` → 77 passed, 1 skipped · `python eval/run_eval.py` → 28/28 PASS, FER 0.0%.
