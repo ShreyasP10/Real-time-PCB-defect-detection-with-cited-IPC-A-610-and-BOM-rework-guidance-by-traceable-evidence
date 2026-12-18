@@ -154,6 +154,23 @@ def test_inspect_image_crops_end_to_end(tmp_path):
     assert rep.findings[0].detection.frame_source == "crop:U2"
 
 
+def test_cli_bom_csv_ingested_for_board(tmp_path):
+    pytest.importorskip("PIL.Image")
+    bom = tmp_path / "bom.csv"
+    bom.write_text("Designator,Value,Description\nU4,NE555,Timer IC\n", encoding="utf-8")
+    shot = tmp_path / "shot.png"; shot.write_bytes(_png())
+    root = os.path.join(os.path.dirname(__file__), "..")
+    out = subprocess.run([sys.executable, "-m", "pcb_rag_core.image_input", str(shot),
+                          "--board-id", "SENSOR-NODE-V2", "--bom", str(bom),
+                          "--crop", "U4:0,0,320,320", "--assume-defect-type", "solder_bridge"],
+                         cwd=root, capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr
+    rep = json.loads(out.stdout)
+    f0 = rep["findings"][0]
+    assert "NE555" in f0["report"]["component_summary"]  # from user BOM, not sample KB
+    assert "BOM-SENSOR-NODE-V2-U4" in [c["source_id"] for c in f0["report"]["citations"]]
+
+
 def test_cli_crop_mode(tmp_path):
     pytest.importorskip("PIL.Image")
     shot = tmp_path / "shot.png"; shot.write_bytes(_png())

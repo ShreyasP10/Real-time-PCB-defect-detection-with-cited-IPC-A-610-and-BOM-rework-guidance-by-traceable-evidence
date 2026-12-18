@@ -120,6 +120,10 @@ python -m pcb_rag_core.image_input board.jpg --board-id SENSOR-NODE-V2 --assume-
 # crop-to-area: inspect only specific joint areas at zoom level (designator from zone name):
 python -m pcb_rag_core.image_input board.jpg --board-id SENSOR-NODE-V2 --weights best.pt \
     --crop "U2:450,190,600,400" --crop "U1:0.41,0.38,0.62,0.64"
+
+# your own board? ingest its BOM so component summaries/citations are board-specific:
+python -m pcb_rag_core.image_input led_board.jpg --board-id LED-CHASER --bom led_chaser_bom.csv \
+    --crop "U2:450,190,600,400" --assume-defect-type solder_bridge
 ```
 
 **Status:** Stage 03 (core RAG) implemented & verified, incl. SolderSight-reference lessons

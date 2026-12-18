@@ -400,12 +400,18 @@ def main(argv=None) -> int:
                     help="inspect only this area at zoom level; repeatable. Format: [name:]x1,y1,x2,y2 "
                          "(px, or 0..1 fractions). E.g. --crop U2:0.59,0.34,0.79,0.72")
     ap.add_argument("--ocr", action="store_true", help="attach nearest silkscreen designator via OCR (paddleocr/easyocr if installed)")
+    ap.add_argument("--bom", action="append", dest="boms", default=None,
+                    help="BOM CSV(s) to ingest into the KB for this board (repeatable)")
     ap.add_argument("--cpl", default=None, help="pick-and-place CSV for spatial designator mapping")
     ap.add_argument("--serial", default=None)
     args = ap.parse_args(argv)
     try:
         classifier = YoloCropClassifier(weights=args.weights) if args.weights else None
         idx = PCBKnowledgeIndexer(use_chroma=False); idx.ingest_documents(SAMPLE_DOCS)
+        if args.boms:
+            from .ingest import docs_from_bom_csv
+            for bom_path in args.boms:
+                idx.ingest_documents(docs_from_bom_csv(bom_path, args.board_id))
         eng = PCBRagEngine(PCBContextRetriever(idx.collection))
         mappers = {}
         if args.cpl:
