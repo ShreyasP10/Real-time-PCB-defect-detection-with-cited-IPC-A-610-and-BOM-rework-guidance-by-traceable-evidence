@@ -3,9 +3,14 @@ Run: pytest tests/ -q"""
 import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "pcb_rag_core"))
 import pytest
+from engine import PCBRagEngine
+from indexer import PCBKnowledgeIndexer
 from ingest import ingest_cpl_csv
+from retriever import PCBContextRetriever
+from sample_kb import SAMPLE_DOCS
 from schemas import BoardGeometry, ComponentPlacement, DefectDetection
 from spatial_bom import SpatialBOMMapper
+from triage import BoardInspector, bbox_iou, nms_detections
 
 
 def det(**kw):
@@ -75,3 +80,58 @@ def test_ocr_cpl_agree_and_conflicts():
     # conflict, CPL hit 3-6mm away -> keep OCR, still flag conflict
     d, src, _, dist = mapper().enrich(det(bbox=[251, 200, 281, 230], nearest_silkscreen="U4"))
     assert src == "ocr_cpl_conflict" and d.nearest_silkscreen == "U4" and 2.5 < dist <= 6.0
+
+
+# --- Triage: NMS, RAG cache, rollup priority, safe rework order ---
+def _inspector(with_spatial=False):
+    idx = PCBKnowledgeIndexer(use_chroma=False); idx.ingest_documents(SAMPLE_DOCS)
+    eng = PCBRagEngine(PCBContextRetriever(idx.collection), use_llm=False)
+    mappers = {"SENSOR-NODE-V2": mapper()} if with_spatial else {}
+    return BoardInspector(eng, spatial_mappers=mappers)
+
+
+def test_iou_and_nms_merge_counts():
+    assert bbox_iou([0, 0, 10, 10], [0, 0, 10, 10]) == 1.0
+    assert bbox_iou([0, 0, 10, 10], [20, 20, 30, 30]) == 0.0
+    kept = nms_detections([det(bbox=[412, 288, 455, 320], confidence=0.94),
+                           det(bbox=[415, 290, 458, 322], confidence=0.89),
+                           det(bbox=[120, 140, 160, 175], confidence=0.88,
+                               defect_type="missing_component")])
+    assert [(d.confidence, c) for d, c in kept] == [(0.94, 2), (0.88, 1)]  # highest conf kept
+
+
+def test_board_rollup_scrap_beats_everything():
+    r = _inspector().inspect_board("SENSOR-NODE-V2", [
+        det(defect_type="solder_bridge", nearest_silkscreen="U4"),
+        det(defect_type="hairline_scratch", cv_class="open", confidence=0.92, bbox=[1, 1, 9, 9])])
+    assert r.board_disposition == "scrap"
+    assert r.stats["rag_calls"] == 2
+
+
+def test_board_rollup_hold_beats_rework_and_pass_when_clean():
+    r = _inspector().inspect_board("SENSOR-NODE-V2", [
+        det(defect_type="solder_bridge", confidence=0.3, nearest_silkscreen="U4"),
+        det(defect_type="missing_component", confidence=0.9, bbox=[120, 140, 160, 175],
+            nearest_silkscreen="R12")])
+    assert r.board_disposition == "hold"
+    clean = _inspector().inspect_board("SENSOR-NODE-V2", [
+        det(defect_type="hairline_scratch", confidence=0.9, bbox=[300, 400, 520, 415])])
+    assert clean.board_disposition == "pass"
+
+
+def test_rag_cache_dedupes_identical_calls_but_not_gate_bucket():
+    r = _inspector().inspect_board("SENSOR-NODE-V2", [
+        det(bbox=[412, 288, 455, 320], nearest_silkscreen="U4"),
+        det(bbox=[600, 600, 630, 630], nearest_silkscreen="U4")])  # same key, far apart (no NMS)
+    assert r.stats["after_nms"] == 2 and r.stats["rag_calls"] == 1
+
+
+def test_rework_order_bridge_before_missing_and_spatial_fill():
+    r = _inspector(with_spatial=True).inspect_board("SENSOR-NODE-V2", [
+        det(defect_type="missing_component", bbox=R12_BBOX, confidence=0.88),  # OCR-less -> R12 via CPL
+        det(bbox=U4_BBOX, nearest_silkscreen="U4")])
+    assert r.board_disposition == "rework"
+    filled = [f for f in r.findings if f.detection.defect_type == "missing_component"][0]
+    assert filled.detection.nearest_silkscreen == "R12" and filled.designator_source == "spatial_cpl"
+    plan = " ".join(r.ordered_rework_plan)
+    assert plan.index("solder_bridge") < plan.index("missing_component")  # shorts cleared first
