@@ -3,3 +3,4 @@ __pycache__/
 .pytest_cache/
 pcb_chroma_db/
 .env
+*.db

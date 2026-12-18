@@ -12,6 +12,7 @@
 | 08 | [Deployment & Ops](08_Deployment_Ops.md) | Runbook, env vars, latency budget, monitoring |
 | 09 | [Roadmap & Risks](09_Roadmap_Risks.md) | Phases, risks, open questions |
 | 10 | [SolderSight Reference](10_SolderSight_Reference.md) | Patterns adopted from Desktop\soldersight: template-diff crops, severity/disposition, fail-closed policy gate |
+| 11 | [Factory Core](11_Factory_Core.md) | Board-level engine: spatial BOM, triage/NMS/rollup, SPC alerts, corrections ledger, eval harness (`feat/factory-intelligence-core`) |
 
 **System in one line:** phone camera → YOLO + OCR → `DefectDetection` JSON → multi-facet RAG (BOM + IPC-A-610 + repair logs) → grounded `DiagnosisReport` JSON → report on phone.
 

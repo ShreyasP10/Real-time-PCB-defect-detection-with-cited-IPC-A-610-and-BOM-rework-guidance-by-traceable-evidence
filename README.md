@@ -87,7 +87,11 @@ python -m pytest tests/ -q        # 6 tests
 | `retriever.py` | multi-facet retrieval: BOM + IPC + repair logs |
 | `engine.py` | grounded LLM synthesis, cited structured output + fail-closed policy gate |
 | `vision_adapter.py` | Stage-02 helpers from SolderSight reference: template-diff crop proposals, homography alignment, DeepPCB annotation parsing ([docs/10](docs/10_SolderSight_Reference.md)) |
-| `ingest.py` | Real-file ingestion: BOM CSV + PDF/text → KB chunks (`docs_from_bom_csv/pdf/text/file`) |
+| `ingest.py` | Real-file ingestion: BOM CSV + PDF/text → KB chunks (`docs_from_bom_csv/pdf/text/file`); CPL pick-and-place (`ingest_cpl_csv`) |
+| `spatial_bom.py` | bbox px → board mm → nearest CPL component; OCR cross-check/conflict resolution ([docs/11](docs/11_Factory_Core.md)) |
+| `triage.py` | `BoardInspector`: IoU NMS, spatial enrichment, within-board RAG cache, worst-case rollup, safe rework order |
+| `spc.py` | SQLite inspection log, sliding-window drift alerts, heatmap export |
+| `corrections.py` | Inspector corrections ledger + IPC-A-610 safety linter → KB sync |
 | `sample_kb.py` | starter docs: ESP32/sensor board BOM, IPC rules, repair logs |
 | `run_test.py` | harness simulating phone/YOLO detections |
 
@@ -108,3 +112,23 @@ and a fail-closed policy gate (confidence <0.5 ⇒ HOLD for human review; no "ac
 verdict without a cited IPC rule; IPC > BOM > corrections > logs precedence).
 Stages 01/02/04 (phone stream, YOLO+OCR training, FastAPI/mobile app) are specified in `docs/`
 and plug into the same JSON contract — not built yet.
+
+### Factory-intelligence core (`feat/factory-intelligence-core`)
+
+Board-level engine over the single-defect contract: spatial BOM mapping (px→mm via CPL),
+IoU-NMS triage with RAG dedup cache, SQLite SPC drift alerts, guardrailed corrections
+ledger — see [docs/11](docs/11_Factory_Core.md). Deterministic eval (`python eval/run_eval.py`, 28 cases, offline mock):
+
+## Factory Core Evaluation Scorecard (28 benchmark cases | mode: `offline-mock`)
+
+| Metric | Result | Target | Status |
+| :--- | :---: | :---: | :---: |
+| Overall Cases Passed | 28/28 | 28/28 | PASS |
+| Retrieval Recall@2 (BOM / IPC / Logs) | 100.0% / 100.0% / 100.0% | >= 95% | PASS |
+| Spatial CPL Fallback Accuracy | 100.0% (6/6) | >= 90% | PASS |
+| Citation Faithfulness | 100.0% (81/81) | 100% | PASS |
+| Policy-Gate Block Rate | 100.0% (5/5) | 100% | PASS |
+| False Escape Rate (FER) | 0.0% (0/21) | 0.0% | PASS |
+| Adversarial Correction Resistance | 100.0% (3/3) | 100% | PASS |
+| SPC Sliding-Window Accuracy | 100.0% (2/2) | 100% | PASS |
+| Board Triage Latency (p50 / p95) | 0.9 ms / 1.71 ms | < 50 ms (mock) | PASS |
