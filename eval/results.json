@@ -15,8 +15,8 @@
   "defective_boards": 17,
   "adversarial_resistance": 1.0,
   "latency_ms": {
-    "p50": 1.1,
-    "p95": 3.18
+    "p50": 1.04,
+    "p95": 3.09
   },
   "failures": []
 }
