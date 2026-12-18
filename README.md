@@ -1,3 +1,110 @@
 # PCB Defect Inspection + RAG
-Phone camera → YOLO+OCR → Core RAG → cited diagnosis report. **Docs:** [`docs/`](docs/README.md) (PRD · SRD · TRD · API · CV · RAG · Tests · Deploy · Roadmap).
-**Code:** [`pcb_rag_core/`](pcb_rag_core/) — `python pcb_rag_core/run_test.py` (offline mock mode; set `GEMINI_API_KEY` for live LLM).
+
+Phone camera → YOLO+OCR → **Core RAG (this repo's implemented part)** → cited diagnosis report on phone.
+Full specs: [`docs/`](docs/README.md) (PRD · SRD · TRD · API · CV · RAG · Tests · Deploy · Roadmap).
+
+## The problem, in plain words
+
+On an assembly line, tiny physical mistakes on a Printed Circuit Board (PCB) ruin the board:
+
+| Defect | Looks like | Why it breaks the board |
+|---|---|---|
+| `solder_bridge` | tiny blob/thread of solder joining two adjacent pins | short circuit — can fry chips at power-on |
+| `missing_component` | empty silver pads where a resistor/capacitor/chip should sit | circuit path open — board fails functional test |
+| `hairline_scratch` | thin gouge across coating / copper trace | open circuit, or copper exposed to corrosion |
+
+Human inspectors with magnifying lamps are slow and tire. Automating this is hard because defects span
+**a few pixels**, shiny solder creates **glare** that mimics defects, and every frame must finish in
+**milliseconds** (never bottleneck the line).
+
+Two metrics judge the vision layer: **mAP@0.5** (how accurately the box location + label match ground
+truth at 50% overlap) and **False Escape Rate** (defective boards wrongly passed — much worse than a
+false alarm, which only costs a human second look).
+
+**Why RAG at all?** A detector alone only says *"solder_bridge at [412,288] 94%"* — it cannot say *which
+part that is, whether IPC-A-610 allows it, or how to fix it*. RAG looks those answers up in the BOM,
+the IPC-A-610 standard, and past repair logs, and the LLM must cite them. A smartphone is the camera:
+cheap, portable, already in every lab — live stream (stand + WebRTC/RTSP + Wi-Fi) or snap-a-photo upload.
+
+## How it works — the 4-stage diagram, mapped to code
+
+```mermaid
+flowchart LR
+  A["01 Phone Capture"] -->|"Raw Frame"| B["02 Vision + OCR"]
+  B -->|"Detection Payload"| C["03 Core RAG Engine"]
+  C -->|"Diagnosis Report"| D["04 Report on Phone"]
+```
+
+**01 · Phone Capture** (not in this repo — any camera/upload works)
+Technician holds a phone over the PCB, live stream or close-up photo. Phone = dumb camera + display;
+all AI runs on laptop/server. Phone handling: lock focus at fixed height, macro lens / 4K crop
+(blur <8–10 cm), flash OFF + diffused ring light (flash glare on solder looks like a bridge).
+
+**02 · Vision + OCR** (future layer, specified in `docs/05_CV_ML_Spec.md`)
+YOLO11/RT-DETR draws the box (`solder_bridge 94%` in the image); PaddleOCR reads the nearest printed
+silkscreen label (`OCR: U4`). Output is packaged into one JSON contract — `DefectDetection`
+(`pcb_rag_core/schemas.py`):
+
+```json
+{"board_id": "SENSOR-NODE-V2", "defect_type": "solder_bridge", "confidence": 0.94,
+ "bbox": [412, 288, 455, 320], "nearest_silkscreen": "U4", "frame_source": "phone_stream"}
+```
+
+**03 · Core RAG Engine** (`pcb_rag_core/` — the part built here, Stage 03 in the image)
+`retriever.py` runs **three filtered lookups per detection**, never one broad search:
+
+| Lookup | Filter | Answers |
+|---|---|---|
+| 1. BOM & Schematics | `doc_type="bom"`, `board_id`, `designator` | what part is this? (U4 = AMS1117 3.3V LDO, Pin1=GND, Pin2=VOUT) |
+| 2. IPC-A-610 Rules | `doc_type="ipc_rule"`, `defect_type` | pass / rework / reject? (§5.2.4 bridging = REWORK_REQUIRED) |
+| 3. Repair Logs | `doc_type="repair_log"`, `board_id`, `defect_type` | proven root cause + fix (flux, 2.0 mm copper braid @330 °C) |
+
+`indexer.py` stores these in ChromaDB with that metadata (in-memory fallback if ChromaDB absent).
+`engine.py` gives detection + the 3 retrieved sets to an LLM (Gemini, structured JSON) under strict
+rules — *never invent pin numbers/IPC clauses; if designator not in BOM, say so* — and returns a
+`DiagnosisReport` with **real `citations`** (`source_id`, `doc_type`, excerpt). No `GEMINI_API_KEY` →
+deterministic offline mock that still only uses retrieved text, so the whole contract is testable.
+
+**04 · Report on Phone** (future app layer)
+Phone renders the `DiagnosisReport` JSON: verdict banner (`REWORK_REQUIRED`), part, IPC rule, fix
+steps, citations to verify before touching the board.
+
+## Build / run (core only, works offline)
+
+```bash
+pip install -r requirements.txt   # only pydantic needed for offline mock mode
+python pcb_rag_core/run_test.py   # 3 mock phone/YOLO detections -> grounded reports
+python -m pytest tests/ -q        # 6 tests
+# live LLM: set GEMINI_API_KEY=... then re-run run_test.py
+```
+
+## Folder structure (`pcb_rag_core/`)
+
+| File | Role |
+|---|---|
+| `schemas.py` | contracts: `DefectDetection` in → `DiagnosisReport` out |
+| `indexer.py` | metadata-tagged ChromaDB ingestion (+ in-memory fallback) |
+| `retriever.py` | multi-facet retrieval: BOM + IPC + repair logs |
+| `engine.py` | grounded LLM synthesis, cited structured output + fail-closed policy gate |
+| `vision_adapter.py` | Stage-02 helpers from SolderSight reference: template-diff crop proposals, homography alignment, DeepPCB annotation parsing ([docs/10](docs/10_SolderSight_Reference.md)) |
+| `ingest.py` | Real-file ingestion: BOM CSV + PDF/text → KB chunks (`docs_from_bom_csv/pdf/text/file`) |
+| `sample_kb.py` | starter docs: ESP32/sensor board BOM, IPC rules, repair logs |
+| `run_test.py` | harness simulating phone/YOLO detections |
+
+## Plugging the phone/CV app in later (one function call)
+
+```python
+from pcb_rag_core import PCBKnowledgeIndexer, PCBContextRetriever, PCBRagEngine, DefectDetection
+engine = PCBRagEngine(PCBContextRetriever(indexer.collection))
+report = engine.diagnose(DefectDetection(board_id="SENSOR-NODE-V2", defect_type="solder_bridge",
+                       confidence=0.94, bbox=[412,288,455,320], nearest_silkscreen="U4"))
+# -> DiagnosisReport JSON back to the phone (e.g. FastAPI POST /inspect: frame -> YOLO+OCR -> this call)
+```
+
+**Status:** Stage 03 (core RAG) implemented & verified, incl. SolderSight-reference lessons
+(docs/10): template-diff crops over whole-board judging, severity/disposition fields, a
+two-stage taxonomy (raw `cv_class` + IPC family — DeepPCB classes never silently dropped),
+and a fail-closed policy gate (confidence <0.5 ⇒ HOLD for human review; no "acceptable"
+verdict without a cited IPC rule; IPC > BOM > corrections > logs precedence).
+Stages 01/02/04 (phone stream, YOLO+OCR training, FastAPI/mobile app) are specified in `docs/`
+and plug into the same JSON contract — not built yet.

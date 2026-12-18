@@ -1,4 +1,6 @@
-"""Multi-facet retrieval: 3 filtered lookups per detection (docs/07_RAG_Design.md)."""
+"""Multi-facet retrieval: 4 filtered lookups per detection (docs/06_RAG_Design.md).
+Facets are keyed by the canonical IPC family (detection.defect_type), whatever the
+raw cv_class was — so retrieval always finds an IPC rule (docs/10 taxonomy)."""
 try:
     from schemas import DefectDetection
 except ImportError:
@@ -30,5 +32,11 @@ class PCBContextRetriever:
             "repair_logs": self._query_facet(
                 f"{detection.defect_type} near {des} root cause rework fix",
                 {"$and": [{"doc_type": "repair_log"}, {"board_id": detection.board_id},
+                          {"defect_type": detection.defect_type}]}),
+            # Inspector corrections ledger (SolderSight pattern). Authority BELOW bom/ipc
+            # in engine hierarchy — may refine, never override IPC clearance/safety.
+            "corrections": self._query_facet(
+                f"learned correction rule {detection.defect_type} near {des}",
+                {"$and": [{"doc_type": "correction"}, {"board_id": detection.board_id},
                           {"defect_type": detection.defect_type}]}),
         }
