@@ -214,3 +214,16 @@ def test_citation_verification_drops_bogus_and_repairs_excerpt():
     r = eng.diagnose(det(nearest_silkscreen="U4"))
     assert [c.source_id for c in r.citations] == ["BOM-SNV2-U4"]  # bogus + wrong-type dropped
     assert "AMS1117" in r.citations[0].excerpt  # excerpt repaired to verbatim source text
+
+
+# --- Eval harness smoke: 28 cases, FER 0, faithfulness 100% ---
+def test_eval_harness_scorecard():
+    import json, subprocess
+    root = os.path.join(os.path.dirname(__file__), "..")
+    out = subprocess.run([sys.executable, "eval/run_eval.py"], cwd=root,
+                         capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr
+    assert "False Escape Rate (FER)" in out.stdout and "0.0% (0/" in out.stdout
+    res = json.loads(open(os.path.join(root, "eval/results.json"), encoding="utf-8").read())
+    assert res["cases"] == 28 and res["false_escape_rate"] == 0.0
+    assert res["citation_faithfulness"] == 1.0 and res["failures"] == []

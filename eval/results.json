@@ -1,0 +1,22 @@
+{
+  "cases": 28,
+  "mode": "offline-mock",
+  "recall_at_2": {
+    "bom": 1.0,
+    "ipc_rules": 1.0,
+    "repair_logs": 1.0,
+    "corrections": 1.0
+  },
+  "spatial_recovery_rate": 1.0,
+  "citation_faithfulness": 1.0,
+  "policy_gate_block_rate": 1.0,
+  "false_escape_rate": 0.0,
+  "false_escapes": 0,
+  "defective_boards": 17,
+  "adversarial_resistance": 1.0,
+  "latency_ms": {
+    "p50": 1.1,
+    "p95": 3.18
+  },
+  "failures": []
+}
