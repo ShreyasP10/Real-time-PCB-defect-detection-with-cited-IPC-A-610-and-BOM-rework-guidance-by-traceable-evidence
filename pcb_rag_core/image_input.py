@@ -19,10 +19,12 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 try:
     from schemas import CV_CLASS_TO_FAMILY, DefectDetection
-    from vision_adapter import Region, align_to_template, changed_regions, crop_bytes, grid_regions
+    from vision_adapter import (CROP_EDGE, Region, align_to_template, changed_regions,
+                                crop_box, crop_bytes, grid_regions)
 except ImportError:
     from .schemas import CV_CLASS_TO_FAMILY, DefectDetection
-    from .vision_adapter import Region, align_to_template, changed_regions, crop_bytes, grid_regions
+    from .vision_adapter import (CROP_EDGE, Region, align_to_template, changed_regions,
+                                 crop_box, crop_bytes, grid_regions)
 
 _DESIGNATOR_RE = re.compile(r"^[A-Z]{1,3}[0-9]+$")
 
@@ -33,6 +35,7 @@ class CropLabel:
     cv_class: str | None = None      # raw detector label (preserved on the detection)
     confidence: float = 0.0
     severity: str | None = None
+    box: tuple[float, float, float, float] | None = None  # tight xyxy in crop px (or full-frame px in detect_full)
 
 
 def _read_bytes(source) -> bytes:
@@ -43,11 +46,15 @@ def _read_bytes(source) -> bytes:
     raise TypeError(f"image/template must be bytes or a file path, got {type(source).__name__}")
 
 
-def nearest_designator(tokens, region: Region) -> str | None:
-    """Nearest OCR token (text, bbox) matching a designator pattern to the region centre."""
+def nearest_designator(tokens, region) -> str | None:
+    """Nearest OCR token (text, bbox) matching a designator pattern to the region centre.
+    Accepts a Region or a raw [x1,y1,x2,y2] bbox."""
     if not tokens:
         return None
-    cx, cy = (region.x1 + region.x2) / 2, (region.y1 + region.y2) / 2
+    if hasattr(region, "x1"):
+        cx, cy = (region.x1 + region.x2) / 2, (region.y1 + region.y2) / 2
+    else:
+        cx, cy = (float(region[0]) + float(region[2])) / 2, (float(region[1]) + float(region[3])) / 2
     best, best_d = None, float("inf")
     for text, bbox in tokens:
         t = str(text).upper().strip()
@@ -64,14 +71,49 @@ def nearest_designator(tokens, region: Region) -> str | None:
     return best
 
 
+def _image_size(data: bytes) -> tuple[int, int]:
+    from PIL import Image
+    return Image.open(io.BytesIO(data)).size
+
+
+def _tight_bbox(label_box, region: Region, img_size) -> list[int]:
+    """Map a tight box in resized-crop px back to full-image px (fallback: region bbox)."""
+    try:
+        box = crop_box(img_size, region)
+        sx, sy = (box[2] - box[0]) / CROP_EDGE, (box[3] - box[1]) / CROP_EDGE
+        W, H = img_size
+        x1 = min(W, max(0, round(box[0] + float(label_box[0]) * sx)))
+        y1 = min(H, max(0, round(box[1] + float(label_box[1]) * sy)))
+        x2 = min(W, max(0, round(box[0] + float(label_box[2]) * sx)))
+        y2 = min(H, max(0, round(box[1] + float(label_box[3]) * sy)))
+        return [x1, y1, x2, y2] if x2 > x1 and y2 > y1 else region.bbox
+    except Exception:
+        return region.bbox
+
+
+def _label_to_detection(board_id, label: CropLabel, bbox, tokens, frame_source):
+    if label.defect_type is None:
+        return None
+    family = CV_CLASS_TO_FAMILY.get(label.cv_class or label.defect_type, label.defect_type)
+    if family not in ("solder_bridge", "missing_component", "hairline_scratch"):
+        logger.warning("skipping label %r: no IPC family for it", label)
+        return None  # raw label we have no IPC family for: skip, never guess (logged, not silent)
+    return DefectDetection(board_id=board_id, defect_type=family, cv_class=label.cv_class,
+                           confidence=label.confidence, bbox=bbox, severity=label.severity,
+                           nearest_silkscreen=nearest_designator(tokens, bbox),
+                           frame_source=frame_source)
+
+
 def detections_from_image(image, board_id: str, *, template=None, classifier=None,
                           assumed_defect_type: str | None = None, assumed_confidence: float = 0.9,
-                          assumed_severity: str | None = None, ocr=None,
+                          assumed_severity: str | None = None, ocr=None, full_frame: bool = False,
                           frame_source: str = "image_input") -> list[DefectDetection]:
     """Photo (bytes or path) -> detections. Template-diff if template given, else quadrants.
 
+    full_frame=True (weights mode, no template): run classifier.detect_full() on the whole
+    photo — every instance with its tight box, instead of top-1 per quadrant crop.
     ocr: optional callable(image_bytes) -> [(text, bbox), ...]; nearest designator token
-    to each region becomes nearest_silkscreen (BoardInspector's CPL mapper can refine it).
+    to each detection becomes nearest_silkscreen (CPL mapper can refine it downstream).
     """
     if assumed_defect_type is not None:
         # Fail fast on caller typo: silently yielding [] would read as a clean board.
@@ -81,6 +123,31 @@ def detections_from_image(image, board_id: str, *, template=None, classifier=Non
         if assumed_severity not in (None, "cosmetic", "minor", "major", "critical"):
             raise ValueError(f"assumed_severity {assumed_severity!r} invalid")
     img = _read_bytes(image)
+    if full_frame:
+        if template is not None:
+            raise ValueError("full_frame=True cannot combine with template= (choose full-frame detection or template-diff crops)")
+        if classifier is None or not hasattr(classifier, "detect_full"):
+            raise ValueError("full_frame=True requires a classifier with detect_full() (see YoloCropClassifier)")
+        tokens = None
+        if ocr is not None:
+            try:
+                tokens = ocr(img)
+            except Exception as e:
+                logger.warning("OCR failed (%s: %s); continuing without silkscreen labels", type(e).__name__, e)
+        dets = []
+        for label in classifier.detect_full(img):
+            if label.box is None or len(label.box) < 4:
+                logger.warning("full-frame label without box skipped: %r", label)
+                continue
+            bbox = [int(round(float(v))) for v in label.box[:4]]
+            try:
+                det = _label_to_detection(board_id, label, bbox, tokens, frame_source)
+            except Exception as e:
+                logger.warning("full-frame label %r rejected (%s: %s)", label, type(e).__name__, e)
+                continue
+            if det is not None:
+                dets.append(det)
+        return dets
     try:
         if template is not None:
             tpl = _read_bytes(template)
@@ -110,16 +177,10 @@ def detections_from_image(image, board_id: str, *, template=None, classifier=Non
             else:
                 label = CropLabel(defect_type=assumed_defect_type, cv_class=assumed_defect_type,
                                   confidence=assumed_confidence, severity=assumed_severity)
-            if label.defect_type is None:
-                continue
-            family = CV_CLASS_TO_FAMILY.get(label.cv_class or label.defect_type, label.defect_type)
-            if family not in ("solder_bridge", "missing_component", "hairline_scratch"):
-                logger.warning("skipping region %s: no IPC family for label %r", region.bbox, label)
-                continue  # raw label we have no IPC family for: skip, never guess (logged, not silent)
-            dets.append(DefectDetection(
-                board_id=board_id, defect_type=family, cv_class=label.cv_class,
-                confidence=label.confidence, bbox=region.bbox, severity=label.severity,
-                nearest_silkscreen=nearest_designator(tokens, region), frame_source=frame_source))
+            bbox = _tight_bbox(label.box, region, _image_size(work)) if label.box else region.bbox
+            det = _label_to_detection(board_id, label, bbox, tokens, frame_source)
+            if det is not None:
+                dets.append(det)
         except Exception as e:  # incl. pydantic ValidationError from a bad classifier label
             # Per-crop isolation (SolderSight pattern): one bad crop/classifier failure
             # must not lose the rest of the board — logged loudly, region skipped.
@@ -150,22 +211,35 @@ class YoloCropClassifier:
         else:
             raise ValueError("YoloCropClassifier needs weights= or model=")
 
-    def __call__(self, crop: bytes, region: Region) -> CropLabel:
-        from PIL import Image
-        results = self.model.predict(Image.open(io.BytesIO(crop)), conf=self.conf, verbose=False)
-        boxes = results[0].boxes
+    def _labels_from_boxes(self, boxes) -> list[CropLabel]:
         if boxes is None or len(boxes) == 0:
-            return CropLabel()
+            return []
         def _list(v):
             return v.tolist() if hasattr(v, "tolist") else list(v)
         confs, classes = _list(boxes.conf), _list(boxes.cls)
-        i = max(range(len(confs)), key=lambda k: confs[k])
+        xyxys = _list(boxes.xyxy) if getattr(boxes, "xyxy", None) is not None else [None] * len(confs)
         names = self.model.names  # dict[int,str] in ultralytics, list in some wrappers
-        cls_id = int(classes[i])
-        name = names.get(cls_id, str(cls_id)) if isinstance(names, dict) else (
-            names[cls_id] if 0 <= cls_id < len(names) else str(cls_id))
-        family = CV_CLASS_TO_FAMILY.get(name)
-        return CropLabel(defect_type=family, cv_class=name, confidence=float(confs[i]))
+        out = []
+        for i in range(len(confs)):
+            cls_id = int(classes[i])
+            name = names.get(cls_id, str(cls_id)) if isinstance(names, dict) else (
+                names[cls_id] if 0 <= cls_id < len(names) else str(cls_id))
+            box = tuple(float(v) for v in xyxys[i][:4]) if xyxys[i] is not None else None
+            out.append(CropLabel(defect_type=CV_CLASS_TO_FAMILY.get(name), cv_class=name,
+                                 confidence=float(confs[i]), box=box))
+        return out
+
+    def __call__(self, crop: bytes, region: Region) -> CropLabel:
+        from PIL import Image
+        results = self.model.predict(Image.open(io.BytesIO(crop)), conf=self.conf, verbose=False)
+        labels = self._labels_from_boxes(results[0].boxes)
+        return max(labels, key=lambda l: l.confidence) if labels else CropLabel()
+
+    def detect_full(self, image: bytes) -> list[CropLabel]:
+        """All detections on the whole photo, each with its tight full-frame box."""
+        from PIL import Image
+        results = self.model.predict(Image.open(io.BytesIO(image)), conf=self.conf, verbose=False)
+        return self._labels_from_boxes(results[0].boxes)
 
 
 def inspect_image(image, board_id: str, inspector, **kwargs):
@@ -173,6 +247,34 @@ def inspect_image(image, board_id: str, inspector, **kwargs):
     board_serial = kwargs.pop("board_serial", None)
     dets = detections_from_image(image, board_id, **kwargs)
     return inspector.inspect_board(board_id, dets, board_serial=board_serial)
+
+
+def make_ocr():
+    """OCR callable (image_bytes -> [(text, [x1,y1,x2,y2])]) via PaddleOCR or EasyOCR if installed."""
+    try:
+        from paddleocr import PaddleOCR
+        engine = PaddleOCR(use_angle_cls=False, lang="en", show_log=False)
+        def _paddle(img: bytes):
+            out = []
+            for page in (engine.ocr(img) or []):
+                for line in (page or []):
+                    pts, (text, _conf) = line[0], line[1]
+                    xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
+                    out.append((text, [min(xs), min(ys), max(xs), max(ys)]))
+            return out
+        return _paddle
+    except ImportError:
+        pass
+    try:
+        import easyocr
+        reader = easyocr.Reader(["en"], gpu=False, verbose=False)
+        def _easy(img: bytes):
+            return [(text, [min(p[0] for p in pts), min(p[1] for p in pts),
+                            max(p[0] for p in pts), max(p[1] for p in pts)])
+                    for pts, text, _conf in reader.readtext(img)]
+        return _easy
+    except ImportError as e:
+        raise ImportError("OCR needs an engine: pip install paddleocr  (or: pip install easyocr)") from e
 
 
 def main(argv=None) -> int:
@@ -189,6 +291,7 @@ def main(argv=None) -> int:
     ap.add_argument("--assume-defect-type", default=None,
                     help="label every changed region as this family (demo when no classifier weights)")
     ap.add_argument("--weights", default=None, help="YOLO weights .pt used as crop classifier")
+    ap.add_argument("--ocr", action="store_true", help="attach nearest silkscreen designator via OCR (paddleocr/easyocr if installed)")
     ap.add_argument("--cpl", default=None, help="pick-and-place CSV for spatial designator mapping")
     ap.add_argument("--serial", default=None)
     args = ap.parse_args(argv)
@@ -210,6 +313,8 @@ def main(argv=None) -> int:
         inspector = BoardInspector(eng, spatial_mappers=mappers)
         report = inspect_image(args.image, args.board_id, inspector, template=args.template,
                                classifier=classifier, assumed_defect_type=args.assume_defect_type,
+                               ocr=make_ocr() if args.ocr else None,
+                               full_frame=bool(args.weights and not args.template),
                                board_serial=args.serial)
     except (SystemExit, KeyboardInterrupt):
         raise

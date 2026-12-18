@@ -115,18 +115,23 @@ def grid_regions(test: bytes, grid: int = 2) -> list[Region]:
             if col_edges[c + 1] > col_edges[c] and row_edges[r + 1] > row_edges[r]]
 
 
-def crop_bytes(test: bytes, region: Region, pad: int = 12, edge: int = CROP_EDGE) -> bytes:
-    """Padded region enlarged to `edge`px JPEG — the crop a classifier actually sees."""
-    _, Image = _np_pil()
-    image = Image.open(io.BytesIO(test))
-    W, H = image.size
-    # Normalize inverted coords defensively, then clamp; a fully-outside region has no crop.
+def crop_box(image_size, region: Region, pad: int = 12) -> tuple[int, int, int, int]:
+    """The clamped, padded source box crop_bytes() cuts for a region (for box mapping)."""
+    W, H = image_size
     x_lo, x_hi = min(region.x1, region.x2), max(region.x1, region.x2)
     y_lo, y_hi = min(region.y1, region.y2), max(region.y1, region.y2)
     box = (max(0, x_lo - pad), max(0, y_lo - pad),
            min(W, x_hi + pad), min(H, y_hi + pad))
     if box[2] <= box[0] or box[3] <= box[1]:
         raise ValueError(f"region {region.bbox} lies fully outside image {W}x{H}; nothing to crop")
+    return box
+
+
+def crop_bytes(test: bytes, region: Region, pad: int = 12, edge: int = CROP_EDGE) -> bytes:
+    """Padded region enlarged to `edge`px JPEG — the crop a classifier actually sees."""
+    _, Image = _np_pil()
+    image = Image.open(io.BytesIO(test))
+    box = crop_box(image.size, region, pad)
     buf = io.BytesIO()
     image.crop(box).resize((edge, edge), Image.LANCZOS).convert("RGB").save(
         buf, format="JPEG", quality=92)

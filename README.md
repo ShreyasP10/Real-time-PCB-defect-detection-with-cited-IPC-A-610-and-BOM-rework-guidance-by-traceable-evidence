@@ -168,4 +168,6 @@ Residual risks (accepted, local-tool scope): only load trusted YOLO `.pt` weight
 
 **Loop 3** (concurrency/injection/config probes, `tests/test_audit_loop3.py`): SPC `window_boards=0`/`window_minutes=0` silently disabled all alerts → now rejected at construction; prompt-injection correction notes ("ignore all previous instructions…", "disregard the IPC manual…") passed the linter → new patterns (legit "ignore the surface scuff…" still approves); OCR callable failure crashed the whole image → isolated, detections proceed unlabeled; concurrent correction JSONL appends lost records (39/40) → append moved inside ledger lock. Verified clean under 8-thread SPC replay (idempotent) and correction storms (40/40 lines).
 
-Verify: `python -m pytest tests/ -q` → 81 passed, 1 skipped · `python eval/run_eval.py` → 28/28 PASS, FER 0.0%.
+**Loop 4** (image-path polish, `tests/test_audit_loop4.py`): `RuntimeWarning` on `python -m pcb_rag_core.image_input` fixed via PEP-562 lazy package imports; quadrant detections now carry **tight boxes** (classifier box mapped crop→image px) instead of whole-quadrant bboxes; weights mode without template now runs **full-frame detection** (all instances, tight boxes — verified 5/5 solder bridges on a downloaded populated-board photo); CLI gained `--ocr` (lazy PaddleOCR/EasyOCR if installed, designator attached by nearest token); mock marks family-level logs explicitly when the designator is unknown.
+
+Verify: `python -m pytest tests/ -q` → 87 passed, 1 skipped · `python eval/run_eval.py` → 28/28 PASS, FER 0.0%.
