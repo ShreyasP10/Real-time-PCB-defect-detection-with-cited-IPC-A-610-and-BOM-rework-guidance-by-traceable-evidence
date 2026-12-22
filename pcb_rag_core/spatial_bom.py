@@ -23,8 +23,8 @@ class SpatialBOMMapper:
         self.placements = sorted(
             (p for p in placements if str(p.board_id).strip().upper() == str(geometry.board_id).strip().upper()),
             key=lambda p: (p.designator, p.x_mm, p.y_mm))
-        if max_radius_mm < 0:
-            raise ValueError(f"max_radius_mm must be >= 0, got {max_radius_mm}")
+        if not math.isfinite(max_radius_mm) or max_radius_mm < 0:
+            raise ValueError(f"max_radius_mm must be finite and >= 0, got {max_radius_mm}")
         self.max_radius_mm = max_radius_mm
 
     def bbox_to_mm(self, bbox: list[int]) -> tuple[float, float]:

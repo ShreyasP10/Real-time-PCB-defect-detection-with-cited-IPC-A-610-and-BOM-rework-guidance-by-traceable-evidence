@@ -11,7 +11,7 @@ Two region-proposal paths feed the same DefectDetection contract:
 numpy/Pillow are imported lazily: parsing + region->detection mapping stay dependency-free,
 so the core RAG still runs with only pydantic installed. See docs/10_SolderSight_Reference.md.
 """
-import io, warnings
+import io, math, warnings
 from dataclasses import dataclass
 
 try:
@@ -64,7 +64,8 @@ def _np_pil():
 
 def _gray(data: bytes):
     np, Image = _np_pil()
-    return np.asarray(Image.open(io.BytesIO(data)).convert("L"), dtype=np.int16)
+    with Image.open(io.BytesIO(data)) as im:
+        return np.asarray(im.convert("L"), dtype=np.int16)
 
 
 def changed_regions(template: bytes, test: bytes, grid: int = GRID,
@@ -74,11 +75,15 @@ def changed_regions(template: bytes, test: bytes, grid: int = GRID,
         raise ValueError(f"grid must be >= 1, got {grid}")
     if max_regions < 0:
         raise ValueError(f"max_regions must be >= 0, got {max_regions} (negative slice would silently drop regions)")
+    if not math.isfinite(min_delta) or min_delta < 0:
+        raise ValueError(f"min_delta must be finite and >= 0, got {min_delta}")
     np, Image = _np_pil()
-    base, shot = _gray(template), _gray(test)
-    if base.shape != shot.shape:
-        shot = np.asarray(Image.open(io.BytesIO(test)).convert("L").resize(base.shape[::-1]),
-                           dtype=np.int16)
+    base = _gray(template)
+    with Image.open(io.BytesIO(test)) as shot_im:
+        shot_l = shot_im.convert("L")
+        if (shot_l.height, shot_l.width) != base.shape:
+            shot_l = shot_l.resize((base.shape[1], base.shape[0]))
+        shot = np.asarray(shot_l, dtype=np.int16)
     deltas = np.abs(base - shot)
     h, w = base.shape
     # Cell edges via round(i * n / grid) so remainder strips (image size not divisible
@@ -117,6 +122,8 @@ def grid_regions(test: bytes, grid: int = 2) -> list[Region]:
 
 def crop_box(image_size, region: Region, pad: int = 12) -> tuple[int, int, int, int]:
     """The clamped, padded source box crop_bytes() cuts for a region (for box mapping)."""
+    if pad < 0:
+        raise ValueError(f"pad must be >= 0, got {pad}")
     W, H = image_size
     x_lo, x_hi = min(region.x1, region.x2), max(region.x1, region.x2)
     y_lo, y_hi = min(region.y1, region.y2), max(region.y1, region.y2)
@@ -129,12 +136,14 @@ def crop_box(image_size, region: Region, pad: int = 12) -> tuple[int, int, int, 
 
 def crop_bytes(test: bytes, region: Region, pad: int = 12, edge: int = CROP_EDGE) -> bytes:
     """Padded region enlarged to `edge`px JPEG — the crop a classifier actually sees."""
+    if edge < 1:
+        raise ValueError(f"edge must be >= 1, got {edge}")
     _, Image = _np_pil()
-    image = Image.open(io.BytesIO(test))
-    box = crop_box(image.size, region, pad)
-    buf = io.BytesIO()
-    image.crop(box).resize((edge, edge), Image.LANCZOS).convert("RGB").save(
-        buf, format="JPEG", quality=92)
+    with Image.open(io.BytesIO(test)) as image:
+        box = crop_box(image.size, region, pad)
+        buf = io.BytesIO()
+        image.crop(box).resize((edge, edge), Image.LANCZOS).convert("RGB").save(
+            buf, format="JPEG", quality=92)
     return buf.getvalue()
 
 
@@ -150,12 +159,11 @@ def align_to_template(test: bytes, template: bytes) -> bytes:
         import numpy as np
     except ImportError:
         return test
-    def _decode(data: bytes):
-        arr = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE)
-        return arr
-    shot, base = _decode(test), _decode(template)
-    if shot is None or base is None:
+    shot_color = cv2.imdecode(np.frombuffer(test, np.uint8), cv2.IMREAD_COLOR)
+    base = cv2.imdecode(np.frombuffer(template, np.uint8), cv2.IMREAD_GRAYSCALE)
+    if shot_color is None or base is None:
         return test
+    shot = cv2.cvtColor(shot_color, cv2.COLOR_BGR2GRAY)
     orb = cv2.ORB_create(5000)
     kp1, des1 = orb.detectAndCompute(shot, None)
     kp2, des2 = orb.detectAndCompute(base, None)
@@ -173,7 +181,16 @@ def align_to_template(test: bytes, template: bytes) -> bytes:
         matrix, _ = cv2.findHomography(src, dst, cv2.RANSAC, 5.0)
         if matrix is None:
             return test
-        warped = cv2.warpPerspective(shot, matrix, (base.shape[1], base.shape[0]))
+        sh, sw = shot_color.shape[:2]
+        bh, bw = base.shape[:2]
+        corners = np.float32([[0, 0], [sw, 0], [sw, sh], [0, sh]]).reshape(-1, 1, 2)
+        warped_corners = cv2.perspectiveTransform(corners, matrix)
+        if not np.all(np.isfinite(warped_corners)) or not cv2.isContourConvex(warped_corners):
+            return test
+        area = cv2.contourArea(warped_corners, oriented=True)  # negative => mirrored/flipped
+        if not (0.1 * bw * bh <= area <= 25.0 * bw * bh):
+            return test
+        warped = cv2.warpPerspective(shot_color, matrix, (bw, bh))
         ok, buf = cv2.imencode(".jpg", warped)
         return buf.tobytes() if ok else test
     except Exception:

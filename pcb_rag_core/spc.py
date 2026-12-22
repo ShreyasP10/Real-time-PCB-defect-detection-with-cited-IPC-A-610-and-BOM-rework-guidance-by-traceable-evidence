@@ -5,7 +5,7 @@ monitoring: the same (designator, defect_type) on >=threshold distinct boards
 within the last N boards / T minutes attaches a real line_alert to the report.
 Stdlib sqlite3 only — core deps stay pydantic-only.
 """
-import logging, sqlite3, threading, time
+import logging, math, sqlite3, threading, time
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -28,8 +28,11 @@ class SPCTracker:
         if window_minutes < 1:
             raise ValueError(f"window_minutes must be >= 1, got {window_minutes} "
                              "(0-window can never accumulate cross-board recurrence)")
-        if str(db_path) != ":memory:" and Path(db_path).is_dir():
-            raise ValueError(f"db_path {db_path!r} is a directory, expected a file path or ':memory:'")
+        if str(db_path) != ":memory:":
+            p = Path(db_path)
+            if p.is_dir():
+                raise ValueError(f"db_path {db_path!r} is a directory, expected a file path or ':memory:'")
+            p.parent.mkdir(parents=True, exist_ok=True)
         self.threshold = threshold
         self.window_boards = window_boards
         self.window_minutes = window_minutes
@@ -79,31 +82,41 @@ class SPCTracker:
             return self._record_and_check_locked(inspection_id, board_id, board_serial, findings, now)
 
     def _record_and_check_locked(self, inspection_id, board_id, board_serial, findings, now) -> list[SPCAlert]:
+        if not isinstance(inspection_id, str) or not inspection_id.strip():
+            raise ValueError("inspection_id must not be empty")
+        if not math.isfinite(now):
+            raise ValueError(f"now_epoch must be finite, got {now!r}")
         board_id = str(board_id).strip().upper()
+        if not board_id:
+            raise ValueError("board_id must not be empty")
+        for f in findings:
+            if str(f.detection.board_id).strip().upper() != board_id:
+                raise ValueError(
+                    f"finding board_id {f.detection.board_id!r} != record_and_check board_id {board_id!r}")
         # Idempotent replay: re-recording the same inspection must not duplicate events
         # or crash on the PRIMARY KEY (retries are normal at line/api boundaries).
         if self.conn.execute("SELECT 1 FROM inspections WHERE inspection_id=?",
                              (inspection_id,)).fetchone():
             logger.warning("SPC: duplicate inspection_id %r ignored (idempotent replay)", inspection_id)
             return []
-        self.conn.execute(
-            "INSERT INTO inspections VALUES (?, ?, ?, ?)",
-            (inspection_id, board_id, board_serial, now))
         seen_keys = set()
-        for f in findings:
-            des = (f.detection.nearest_silkscreen or "UNKNOWN").upper()
-            x_mm, y_mm = f.board_xy_mm if f.board_xy_mm else (None, None)
+        with self.conn:
             self.conn.execute(
-                "INSERT INTO defect_events (inspection_id, board_id, designator, defect_type, "
-                "cv_class, disposition, x_mm, y_mm, ts_epoch) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (inspection_id, board_id, des, f.detection.defect_type,
-                 f.detection.cv_class, f.report.disposition, x_mm, y_mm, now))
-            seen_keys.add((des, f.detection.defect_type))
-        self.conn.commit()
+                "INSERT INTO inspections VALUES (?, ?, ?, ?)",
+                (inspection_id, board_id, board_serial, now))
+            for f in findings:
+                des = (f.detection.nearest_silkscreen or "UNKNOWN").upper()
+                x_mm, y_mm = f.board_xy_mm if f.board_xy_mm else (None, None)
+                self.conn.execute(
+                    "INSERT INTO defect_events (inspection_id, board_id, designator, defect_type, "
+                    "cv_class, disposition, x_mm, y_mm, ts_epoch) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (inspection_id, board_id, des, f.detection.defect_type,
+                     f.detection.cv_class, f.report.disposition, x_mm, y_mm, now))
+                seen_keys.add((des, f.detection.defect_type))
         cutoff = now - self.window_minutes * 60
         recent_ids = [r[0] for r in self.conn.execute(
-            "SELECT inspection_id FROM inspections WHERE board_id=? "
-            "ORDER BY ts_epoch DESC LIMIT ?", (board_id, self.window_boards)).fetchall()]
+            "SELECT inspection_id FROM inspections WHERE board_id=? AND ts_epoch <= ? "
+            "ORDER BY ts_epoch DESC, rowid DESC LIMIT ?", (board_id, now, self.window_boards)).fetchall()]
         alerts: list[SPCAlert] = []
         if not recent_ids:
             return alerts
@@ -115,8 +128,8 @@ class SPCTracker:
             count = self.conn.execute(
                 f"SELECT COUNT(DISTINCT inspection_id) FROM defect_events "
                 f"WHERE board_id=? AND designator=? AND defect_type=? "
-                f"AND ts_epoch >= ? AND inspection_id IN ({placeholders})",
-                [board_id, des, dtype, cutoff, *recent_ids]).fetchone()[0]
+                f"AND ts_epoch >= ? AND ts_epoch <= ? AND inspection_id IN ({placeholders})",
+                [board_id, des, dtype, cutoff, now, *recent_ids]).fetchone()[0]
             if count >= self.threshold:
                 alerts.append(SPCAlert(
                     board_id=board_id, designator=des, defect_type=dtype,
@@ -129,8 +142,8 @@ class SPCTracker:
 
     def export_heatmap(self, board_id: str, bin_mm: float = 2.0) -> list[dict]:
         """Aggregates defect coordinates into spatial bins for golden-board overlay."""
-        if bin_mm <= 0:
-            raise ValueError(f"bin_mm must be > 0, got {bin_mm}")
+        if not math.isfinite(bin_mm) or bin_mm <= 0:
+            raise ValueError(f"bin_mm must be finite and > 0, got {bin_mm}")
         board_id = str(board_id).strip().upper()
         with self._lock:
             rows = self.conn.execute(

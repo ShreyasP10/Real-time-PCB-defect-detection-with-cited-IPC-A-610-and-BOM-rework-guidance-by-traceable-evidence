@@ -178,4 +178,12 @@ Residual risks (accepted, local-tool scope): only load trusted YOLO `.pt` weight
 
 **Loop 4** (image-path polish, `tests/test_audit_loop4.py`): `RuntimeWarning` on `python -m pcb_rag_core.image_input` fixed via PEP-562 lazy package imports; quadrant detections now carry **tight boxes** (classifier box mapped crop→image px) instead of whole-quadrant bboxes; weights mode without template now runs **full-frame detection** (all instances, tight boxes — verified 5/5 solder bridges on a downloaded populated-board photo); CLI gained `--ocr` (lazy PaddleOCR/EasyOCR if installed, designator attached by nearest token); mock marks family-level logs explicitly when the designator is unknown.
 
-Verify: `python -m pytest tests/ -q` → 91 passed, 1 skipped · `python eval/run_eval.py` → 28/28 PASS, FER 0.0%.
+Verify: `python -m pytest tests/ -q` → 94 passed, 1 skipped · `python eval/run_eval.py` → 28/28 PASS, FER 0.0%.
+
+### Detector evaluation + OCR (steps 3–4, 2026-12-18)
+`eval/detect_eval.py` scores the ParsaVictor YOLO26 solder weights against YOLO ground truth (IoU≥0.5 greedy matching, operating conf 0.25) on the 50 downloaded populated-board photos (`sample_images/solder`, gitignored):
+- **Held-out test split (10 imgs, tiny sample — indicative only):** `solder_bridge` AP50 **1.0** (5/5, P/R 1.0), `missing_component` AP50 **1.0** (1/1)
+- **All 50 (includes train images it was trained on — optimistic):** mAP@0.5 **0.846**; bridge AP50 0.79 (R@0.25 0.78 — small bridges are the recall risk), missing AP50 1.0 (12/12)
+- Full detail: `eval/detection_results.json` (test) + `eval/detection_results_all50.json`.
+
+OCR (`--ocr`, EasyOCR verified): invert+2× preprocessing reads silkscreen `R1`/`R2`/`START` on the LED-chaser board photo and attaches designators to detections (verified end-to-end, unnamed crop → `R1` → BOM-LED-CHASER-R1). D-series labels still misread as digits at this resolution; CPL/zone names remain the reliable path for those.

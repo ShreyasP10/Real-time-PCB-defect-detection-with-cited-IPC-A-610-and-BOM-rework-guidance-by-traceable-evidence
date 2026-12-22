@@ -29,6 +29,9 @@ class _MemoryCollection:
     def __init__(self): self.docs = {}  # id -> (text, metadata)
 
     def upsert(self, ids, documents, metadatas):
+        if not (len(ids) == len(documents) == len(metadatas)):
+            raise ValueError(
+                f"upsert length mismatch: ids={len(ids)}, documents={len(documents)}, metadatas={len(metadatas)}")
         for i, d, m in zip(ids, documents, metadatas):
             if i in self.docs:
                 logger.warning("upsert overwriting existing doc id=%r", i)
@@ -43,9 +46,18 @@ class _MemoryCollection:
             elif k == "$or":
                 if not any(self._match(meta, w) for w in v): return False
             elif isinstance(v, dict):  # per-field operators: $in/$nin/$eq/$ne
+                unknown = set(v) - {"$in", "$nin", "$eq", "$ne"}
+                if not v or unknown:
+                    raise ValueError(f"unsupported filter operator(s) for {k!r}: {v!r}")
                 actual = meta.get(k)
-                if "$in" in v and actual not in v["$in"]: return False
-                if "$nin" in v and actual in v["$nin"]: return False
+                if "$in" in v:
+                    if isinstance(v["$in"], (str, bytes)):
+                        raise ValueError(f"$in for {k!r} expects a collection, got {type(v['$in']).__name__}")
+                    if actual not in v["$in"]: return False
+                if "$nin" in v:
+                    if isinstance(v["$nin"], (str, bytes)):
+                        raise ValueError(f"$nin for {k!r} expects a collection, got {type(v['$nin']).__name__}")
+                    if actual in v["$nin"]: return False
                 if "$eq" in v and actual != v["$eq"]: return False
                 if "$ne" in v and actual == v["$ne"]: return False
             elif meta.get(k) != v:
@@ -113,10 +125,13 @@ class PCBKnowledgeIndexer:
         """
         if not docs:
             return 0
-        validated = []
+        deduped: dict[str, dict] = {}
         for d in docs:
             doc = KBDocument.model_validate(d)
-            validated.append({"id": doc.id, "text": doc.text, "metadata": doc.metadata})
+            if doc.id in deduped:
+                logger.warning("ingest_documents overwriting duplicate id=%r within batch", doc.id)
+            deduped[doc.id] = {"id": doc.id, "text": doc.text, "metadata": doc.metadata}
+        validated = list(deduped.values())
         self.collection.upsert(ids=[d["id"] for d in validated],
                                documents=[d["text"] for d in validated],
                                metadatas=[d["metadata"] for d in validated])

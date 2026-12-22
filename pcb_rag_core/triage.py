@@ -47,6 +47,7 @@ def nms_detections(detections: list[DefectDetection], iou_threshold: float = 0.4
         merged = False
         for idx, (k_det, count) in enumerate(kept):
             if (k_det.defect_type == det.defect_type and k_det.cv_class == det.cv_class
+                    and k_det.severity == det.severity
                     and bbox_iou(k_det.bbox, det.bbox) >= iou_threshold):
                 kept[idx] = (k_det, count + 1)
                 merged = True
@@ -76,6 +77,8 @@ class BoardInspector:
         if layer not in ("top", "bottom"):
             raise ValueError(f"layer must be 'top' or 'bottom', got {layer!r}")
         board_id = str(board_id).strip().upper()
+        if not board_id:
+            raise ValueError("board_id must not be empty")
         # Every detection must belong to the board being inspected — mixing boards would
         # enrich with this board's mapper but retrieve with another board's KB filters.
         for d in detections:
@@ -128,7 +131,7 @@ class BoardInspector:
         for f in sorted(findings, key=lambda x: (
                 REWORK_STAGE_ORDER.get(x.detection.defect_type, 99),
                 x.detection.nearest_silkscreen or "ZZZ")):
-            if f.report.disposition in {"rework", "hold"}:
+            if (f.report.disposition or VERDICT_TO_DISPOSITION.get(f.report.verdict, "hold")) in {"rework", "hold"}:
                 tag = f"[{f.detection.defect_type} @ {f.detection.nearest_silkscreen or 'UNKNOWN'}]"
                 ordered_steps.extend(f"{tag} {step}" for step in f.report.rework_steps)
         spc_alerts = []

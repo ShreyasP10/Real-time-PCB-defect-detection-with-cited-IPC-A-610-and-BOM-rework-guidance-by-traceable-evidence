@@ -1,0 +1,101 @@
+{
+  "weights": "C:\\Users\\Dinesh B Pawar\\.cache\\huggingface\\hub\\models--ParsaVictor--pcb-solder-defect-detection-yolo26\\snapshots\\3b7ec12d89b69d6346a1134c02a161374022eaee\\best.pt",
+  "root": "C:\\Users\\Dinesh B Pawar\\Downloads\\Real-time-PCB-defect-detection-with-cited-IPC-A-610-and-BOM-rework-guidance-by-traceable-evidence\\sample_images\\solder",
+  "split": null,
+  "images_evaluated": 50,
+  "iou_threshold": 0.5,
+  "operating_conf": 0.25,
+  "mAP50_all_classes_with_gt": 0.8463,
+  "per_class": {
+    "insufficient_solder": {
+      "gt_instances": 26,
+      "predictions_at_floor": 29,
+      "AP50": 1.0,
+      "P_at_0.25": 0.963,
+      "R_at_0.25": 1.0,
+      "TP": 26,
+      "FP": 1,
+      "FN": 0
+    },
+    "excess_solder": {
+      "gt_instances": 27,
+      "predictions_at_floor": 44,
+      "AP50": 0.8267,
+      "P_at_0.25": 0.8214,
+      "R_at_0.25": 0.8519,
+      "TP": 23,
+      "FP": 5,
+      "FN": 4
+    },
+    "solder_bridge": {
+      "gt_instances": 50,
+      "predictions_at_floor": 45,
+      "AP50": 0.79,
+      "P_at_0.25": 0.975,
+      "R_at_0.25": 0.78,
+      "TP": 39,
+      "FP": 1,
+      "FN": 11
+    },
+    "solder_void": {
+      "gt_instances": 1,
+      "predictions_at_floor": 0,
+      "AP50": 0.0,
+      "P_at_0.25": 0.0,
+      "R_at_0.25": 0.0,
+      "TP": 0,
+      "FP": 0,
+      "FN": 1
+    },
+    "missing_component": {
+      "gt_instances": 12,
+      "predictions_at_floor": 12,
+      "AP50": 1.0,
+      "P_at_0.25": 1.0,
+      "R_at_0.25": 1.0,
+      "TP": 12,
+      "FP": 0,
+      "FN": 0
+    },
+    "shifted_component": {
+      "gt_instances": 4,
+      "predictions_at_floor": 4,
+      "AP50": 1.0,
+      "P_at_0.25": 1.0,
+      "R_at_0.25": 1.0,
+      "TP": 4,
+      "FP": 0,
+      "FN": 0
+    },
+    "burn": {
+      "gt_instances": 5,
+      "predictions_at_floor": 7,
+      "AP50": 1.0,
+      "P_at_0.25": 0.8333,
+      "R_at_0.25": 1.0,
+      "TP": 5,
+      "FP": 1,
+      "FN": 0
+    },
+    "physical_damage": {
+      "gt_instances": 1,
+      "predictions_at_floor": 1,
+      "AP50": 1.0,
+      "P_at_0.25": 1.0,
+      "R_at_0.25": 1.0,
+      "TP": 1,
+      "FP": 0,
+      "FN": 0
+    },
+    "oxidation": {
+      "gt_instances": 3,
+      "predictions_at_floor": 5,
+      "AP50": 1.0,
+      "P_at_0.25": 0.75,
+      "R_at_0.25": 1.0,
+      "TP": 3,
+      "FP": 1,
+      "FN": 0
+    }
+  }
+}
