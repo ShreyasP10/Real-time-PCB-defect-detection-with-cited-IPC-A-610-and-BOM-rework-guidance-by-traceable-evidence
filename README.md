@@ -178,7 +178,9 @@ Residual risks (accepted, local-tool scope): only load trusted YOLO `.pt` weight
 
 **Loop 4** (image-path polish, `tests/test_audit_loop4.py`): `RuntimeWarning` on `python -m pcb_rag_core.image_input` fixed via PEP-562 lazy package imports; quadrant detections now carry **tight boxes** (classifier box mapped crop→image px) instead of whole-quadrant bboxes; weights mode without template now runs **full-frame detection** (all instances, tight boxes — verified 5/5 solder bridges on a downloaded populated-board photo); CLI gained `--ocr` (lazy PaddleOCR/EasyOCR if installed, designator attached by nearest token); mock marks family-level logs explicitly when the designator is unknown.
 
-Verify: `python -m pytest tests/ -q` → 122 passed, 2 skipped · `python eval/run_eval.py` → 28/28 PASS, FER 0.0%. (Includes concurrent audit loop-5/6 work found in the working tree and committed together in `fa53115`.)
+Verify: `python -m pytest tests/ -q` → 123 passed, 2 skipped · `python eval/run_eval.py` → 28/28 PASS, FER 0.0%. (Includes concurrent audit loop-5/6 work found in the working tree and committed together in `fa53115`.)
+
+**CPL spatial attribution (item 7):** LED-CHASER placements derived from the layout render (22 components, 90mm board, `sample_images/user/led_chaser_cpl.csv`, local/gitignored). CLI geometry via `--board-mm`/`--roi`/`--cpl-radius`: on the assembled photo, *unnamed* U1/U2 crops attribute correctly via CPL alone (`spatial_cpl`, 6.3mm / 7.9mm — residual from photo perspective + estimated ROI; use `--cpl-radius 12` for hand-held photos).
 
 **Fine-tune smoke run (item 6):** `python eval/train.py` fine-tunes YOLO11s (full GPU command in its docstring; `--download-unified` for the 16-class corpus). CPU smoke on the 30-image local subset: 3 epochs → AP50 0 (expected, undertrained); **30 epochs @640px → test-split solder_bridge AP50 1.0 (5/5 found, P 0.56)**, missing/excess still 0 — pipeline proven, production model needs the full corpus on GPU. Checkpoint stays local (`runs/`, gitignored); metrics in `eval/train_eval_results.json`.
 
