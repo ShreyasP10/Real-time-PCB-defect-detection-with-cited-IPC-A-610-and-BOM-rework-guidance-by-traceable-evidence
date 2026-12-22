@@ -178,7 +178,7 @@ Residual risks (accepted, local-tool scope): only load trusted YOLO `.pt` weight
 
 **Loop 4** (image-path polish, `tests/test_audit_loop4.py`): `RuntimeWarning` on `python -m pcb_rag_core.image_input` fixed via PEP-562 lazy package imports; quadrant detections now carry **tight boxes** (classifier box mapped crop→image px) instead of whole-quadrant bboxes; weights mode without template now runs **full-frame detection** (all instances, tight boxes — verified 5/5 solder bridges on a downloaded populated-board photo); CLI gained `--ocr` (lazy PaddleOCR/EasyOCR if installed, designator attached by nearest token); mock marks family-level logs explicitly when the designator is unknown.
 
-Verify: `python -m pytest tests/ -q` → 94 passed, 1 skipped · `python eval/run_eval.py` → 28/28 PASS, FER 0.0%.
+Verify: `python -m pytest tests/ -q` → 116 passed, 2 skipped · `python eval/run_eval.py` → 28/28 PASS, FER 0.0%. (Includes concurrent audit loop-5/6 work found in the working tree and committed together in `fa53115`.)
 
 ### Detector evaluation + OCR (steps 3–4, 2026-12-18)
 `eval/detect_eval.py` scores the ParsaVictor YOLO26 solder weights against YOLO ground truth (IoU≥0.5 greedy matching, operating conf 0.25) on the 50 downloaded populated-board photos (`sample_images/solder`, gitignored):
