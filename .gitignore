@@ -6,6 +6,10 @@ pcb_chroma_db/
 *.db
 # downloaded demo photos (third-party licensed) — never commit
 sample_images/
+# ultralytics training outputs (checkpoints are tens of MB)
+runs/
+# downloaded/trained weights — fetch via eval/train.py or HF, never commit
+*.pt
 *.db-wal
 *.db-shm
 *.sqlite3
