@@ -459,6 +459,10 @@ def main(argv=None) -> int:
     ap.add_argument("--bom", action="append", dest="boms", default=None,
                     help="BOM CSV(s) to ingest into the KB for this board (repeatable)")
     ap.add_argument("--cpl", default=None, help="pick-and-place CSV for spatial designator mapping")
+    ap.add_argument("--board-mm", type=float, default=None,
+                    help="physical board width in mm for CPL geometry (default: legacy ~80dpi guess)")
+    ap.add_argument("--roi", default=None, help="board outline ROI in photo px: x1,y1,x2,y2 (for CPL mapping)")
+    ap.add_argument("--cpl-radius", type=float, default=6.0, help="max mm from defect centre to a placement to attribute it (default 6)")
     ap.add_argument("--serial", default=None)
     args = ap.parse_args(argv)
     try:
@@ -485,10 +489,15 @@ def main(argv=None) -> int:
             from PIL import Image
             with Image.open(args.image) as im:
                 w, h = im.size
+            bw_mm = args.board_mm if args.board_mm else w / 12.8  # legacy ~80dpi placeholder scale
+            roi = [int(float(v)) for v in args.roi.split(",")] if args.roi else None
             geom = BoardGeometry(board_id=args.board_id, image_width_px=w, image_height_px=h,
-                                 board_width_mm=w / 12.8, board_height_mm=h / 12.8)  # ~80dpi placeholder scale
+                                 board_width_mm=bw_mm,
+                                 board_height_mm=bw_mm * h / w if roi is None else bw_mm * (roi[3] - roi[1]) / (roi[2] - roi[0]),
+                                 board_roi_px=roi)
             mappers[args.board_id] = SpatialBOMMapper(
-                geom, [ComponentPlacement(**p) for p in ingest_cpl_csv(args.cpl, args.board_id)])
+                geom, [ComponentPlacement(**p) for p in ingest_cpl_csv(args.cpl, args.board_id)],
+                max_radius_mm=args.cpl_radius)
         inspector = BoardInspector(eng, spatial_mappers=mappers)
         report = inspect_image(args.image, args.board_id, inspector, template=args.template,
                                classifier=classifier, assumed_defect_type=args.assume_defect_type,

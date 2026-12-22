@@ -154,6 +154,25 @@ def test_inspect_image_crops_end_to_end(tmp_path):
     assert rep.findings[0].detection.frame_source == "crop:U2"
 
 
+def test_cli_cpl_spatial_attribution(tmp_path):
+    pytest.importorskip("PIL.Image")
+    cpl = tmp_path / "cpl.csv"
+    # 640x640 photo, board 100mm, full-frame ROI: U4 at centre (50,50)mm
+    cpl.write_text("Designator,Mid X,Mid Y,Layer,Rotation\nU4,50,50,Top,0\n", encoding="utf-8")
+    shot = tmp_path / "shot.png"; shot.write_bytes(_png())
+    root = os.path.join(os.path.dirname(__file__), "..")
+    out = subprocess.run([sys.executable, "-m", "pcb_rag_core.image_input", str(shot),
+                          "--board-id", "SENSOR-NODE-V2", "--cpl", str(cpl),
+                          "--board-mm", "100", "--roi", "0,0,640,640",
+                          "--crop", "270,270,370,370", "--assume-defect-type", "solder_bridge"],
+                         cwd=root, capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr
+    rep = json.loads(out.stdout)
+    f0 = rep["findings"][0]
+    assert f0["detection"]["nearest_silkscreen"] == "U4"  # from CPL, crop was unnamed
+    assert f0["designator_source"] == "spatial_cpl" and f0["nearest_cpl_dist_mm"] == 0.0
+
+
 def test_cli_bom_csv_ingested_for_board(tmp_path):
     pytest.importorskip("PIL.Image")
     bom = tmp_path / "bom.csv"
