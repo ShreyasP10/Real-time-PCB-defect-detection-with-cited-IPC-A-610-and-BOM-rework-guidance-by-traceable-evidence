@@ -131,7 +131,7 @@ def run_benchmark(cases_path: Path, use_llm: bool = False) -> dict:
                 latencies_ms.append((time.perf_counter() - _t0) * 1000)
             ok = len(last_rep.spc_alerts) == exp["alert_count"]
             if ok and "occurrences" in exp:
-                ok = last_rep.spc_alerts[0].occurrences == exp["occurrences"]
+                ok = bool(last_rep.spc_alerts) and last_rep.spc_alerts[0].occurrences == exp["occurrences"]
             if ok and "heatmap_min_bins" in exp:
                 hmap = spc.export_heatmap(case["board_id"], bin_mm=2.0)
                 ok = len(hmap) >= exp["heatmap_min_bins"]
@@ -199,7 +199,7 @@ def run_benchmark(cases_path: Path, use_llm: bool = False) -> dict:
         cite_ids = {c.source_id for c in all_cites}
         for c in all_cites:
             cite_ok[1] += 1
-            if c.source_id in kb_map and kb_map[c.source_id][0] == c.doc_type and bool(c.excerpt) and c.excerpt[:40] in kb_map[c.source_id][1]:
+            if c.source_id in kb_map and kb_map[c.source_id][0] == c.doc_type and bool(c.excerpt) and c.excerpt.rstrip("…") in kb_map[c.source_id][1]:
                 cite_ok[0] += 1
             else:
                 passed = False
@@ -218,16 +218,20 @@ def run_benchmark(cases_path: Path, use_llm: bool = False) -> dict:
                 notes.append(f"forbidden doc_type={forbidden} cited")
 
         if cat == "spatial_cpl":
-            f0 = board_rep.findings[0]
             spatial_ok[1] += 1
-            s_pass = (f0.detection.nearest_silkscreen == exp["resolved_designator"]
-                      and f0.designator_source == exp["designator_source"])
-            if s_pass:
-                spatial_ok[0] += 1
-            else:
+            if not board_rep.findings:
                 passed = False
-                notes.append(f"spatial got ({f0.detection.nearest_silkscreen}, {f0.designator_source}) "
-                             f"expected ({exp['resolved_designator']}, {exp['designator_source']})")
+                notes.append("spatial case returned no findings")
+            else:
+                f0 = board_rep.findings[0]
+                s_pass = (f0.detection.nearest_silkscreen == exp["resolved_designator"]
+                          and f0.designator_source == exp["designator_source"])
+                if s_pass:
+                    spatial_ok[0] += 1
+                else:
+                    passed = False
+                    notes.append(f"spatial got ({f0.detection.nearest_silkscreen}, {f0.designator_source}) "
+                                 f"expected ({exp['resolved_designator']}, {exp['designator_source']})")
 
         if "after_nms" in exp and board_rep.stats.get("after_nms") != exp["after_nms"]:
             passed = False

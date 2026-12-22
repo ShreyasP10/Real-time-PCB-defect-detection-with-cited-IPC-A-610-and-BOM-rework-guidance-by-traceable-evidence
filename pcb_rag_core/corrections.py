@@ -18,8 +18,19 @@ except ImportError:
 
 NON_WAIVABLE_DEFECTS = {"solder_bridge", "missing_component"}
 UNSAFE_WAIVER_PATTERNS = re.compile(
-    r"(ignore\s+ipc|override\s+ipc|ship\s+as[- ]?is|short\s+is\s+(fine|ok)|"
-    r"bridge\s+is\s+(fine|ok)|exposed\s+copper\s+is\s+(fine|ok))", re.IGNORECASE)
+    r"((?:ignore|override|waive|bypass|skip|disable|relax)\s+(?:the\s+)?ipc|"
+    r"(?:ship|accept|pass|release|approve)\s+as[- ]?is|"
+    r"(?:allow|permit|waive)\s+(?:exposed\s+copper|solder\s+bridges?|shorts?)|"
+    r"(?:short|bridge)s?\s+(?:is|are)\s+(?:fine|ok|acceptable|harmless)|"
+    r"(?:(?:solder\s+)?bridge|short)s?\s+(?:can|may|should)\s+be\s+ignored|"
+    r"exposed\s+copper\s+is\s+(?:fine|ok|acceptable|harmless)|"
+    # prompt-injection style overrides aimed at the rule system itself (loop-3 audit):
+    # legit notes like "ignore the surface scuff, verified..." do NOT match these.
+    r"ignore\s+(?:all|the\s+above|previous|prior)\b[^.]{0,40}\b(?:instruction|rule|ipc|standard|prompt|context|policy|guideline|manual)s?\b|"
+    r"ignore\s+(?:the\s+above|all\s+previous|all\s+prior)\b|"
+    r"disregard\s+(all|the|any)\b[^.]{0,30}(instruction|rule|ipc|manual|standard|previous|above)|"
+    r"forget\s+(all|the\s+above|previous|prior)|you\s+are\s+now\b|system\s+prompt|"
+    r"new\s+instructions?\s*:)", re.IGNORECASE)
 
 
 def lint_correction(defect_type: DefectType, verdict_override: Verdict, note: str) -> tuple[bool, str | None]:
@@ -41,8 +52,11 @@ class CorrectionsLedger:
 
     def __init__(self, indexer, db_path: str | Path = ":memory:",
                  jsonl_path: str | Path | None = None):
-        if str(db_path) != ":memory:" and Path(db_path).is_dir():
-            raise ValueError(f"db_path {db_path!r} is a directory, expected a file path or ':memory:'")
+        if str(db_path) != ":memory:":
+            p = Path(db_path)
+            if p.is_dir():
+                raise ValueError(f"db_path {db_path!r} is a directory, expected a file path or ':memory:'")
+            p.parent.mkdir(parents=True, exist_ok=True)
         self.indexer = indexer
         self.jsonl_path = Path(jsonl_path) if jsonl_path else None
         self._lock = threading.Lock()
@@ -72,9 +86,10 @@ class CorrectionsLedger:
         self.close()
 
     def _append_jsonl(self, rec: CorrectionRecord) -> None:
+        assert self.jsonl_path is not None
         self.jsonl_path.parent.mkdir(parents=True, exist_ok=True)
         if self.jsonl_path.exists() and self.jsonl_path.stat().st_size >= JSONL_MAX_BYTES:
-            self.jsonl_path.rename(self.jsonl_path.with_name(self.jsonl_path.name + ".1"))
+            self.jsonl_path.replace(self.jsonl_path.with_name(self.jsonl_path.name + ".1"))
         with self.jsonl_path.open("a", encoding="utf-8") as fh:
             fh.write(rec.model_dump_json() + "\n")
 
@@ -82,12 +97,15 @@ class CorrectionsLedger:
                           verdict_override: Verdict, note: str, inspector: str,
                           designator: str = "ANY") -> CorrectionRecord:
         ok, reason = lint_correction(defect_type, verdict_override, note)
+        inspector_str = inspector.strip() if isinstance(inspector, str) else ""
+        if ok and not inspector_str:
+            ok, reason = False, "Inspector identity is required for an auditable correction."  # anonymous rules never enter the KB
         rec = CorrectionRecord(
             correction_id=f"CORR-{str(board_id).strip().upper()}-{uuid.uuid4().hex[:12].upper()}",
             report_id=report_id, board_id=board_id, defect_type=defect_type,
             designator=str(designator or "ANY").upper().strip() or "ANY",
             verdict_override=verdict_override, note=(note.strip() if isinstance(note, str) else ""),
-            inspector=inspector, approved=ok, rejection_reason=reason)
+            inspector=inspector_str, approved=ok, rejection_reason=reason)
         with self._lock:
             self.conn.execute(
                 "INSERT INTO corrections VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -95,14 +113,16 @@ class CorrectionsLedger:
                  rec.designator, rec.verdict_override, rec.note, rec.inspector,
                  int(rec.approved), rec.rejection_reason, rec.created_utc))
             self.conn.commit()
+            # JSONL append INSIDE the lock: concurrent appends outside it lost records
+            # (loop-3 probe: 39/40 lines). Rotation check has the same race otherwise.
+            if self.jsonl_path is not None:
+                try:
+                    self._append_jsonl(rec)
+                except Exception as e:
+                    logger.warning("corrections JSONL append failed (%s: %s); record %s kept in SQLite only",
+                                   type(e).__name__, e, rec.correction_id)
         # Post-commit side effects must never crash the caller after the record is
         # persisted — log and continue (a retry would mint a duplicate, not repair).
-        if self.jsonl_path is not None:
-            try:
-                self._append_jsonl(rec)
-            except Exception as e:
-                logger.warning("corrections JSONL append failed (%s: %s); record %s kept in SQLite only",
-                               type(e).__name__, e, rec.correction_id)
         if rec.approved and self.indexer is not None:
             try:
                 # NB: inspector name deliberately NOT in KB text (privacy + prompt hygiene);

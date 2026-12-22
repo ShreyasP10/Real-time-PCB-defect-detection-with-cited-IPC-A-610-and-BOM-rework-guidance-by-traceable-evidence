@@ -9,11 +9,11 @@ import logging, time, uuid
 
 logger = logging.getLogger(__name__)
 try:
-    from schemas import (DISPOSITION_PRIORITY, BoardDiagnosisReport, DefectDetection,
-                         DefectFinding)
+    from schemas import (DISPOSITION_PRIORITY, VERDICT_TO_DISPOSITION, BoardDiagnosisReport,
+                         DefectDetection, DefectFinding)
 except ImportError:
-    from .schemas import (DISPOSITION_PRIORITY, BoardDiagnosisReport, DefectDetection,
-                          DefectFinding)
+    from .schemas import (DISPOSITION_PRIORITY, VERDICT_TO_DISPOSITION, BoardDiagnosisReport,
+                          DefectDetection, DefectFinding)
 
 # Safe bench order: clear shorts before reflowing/powering, check opens, replace parts, cosmetic last
 REWORK_STAGE_ORDER = {"solder_bridge": 1, "hairline_scratch": 2, "missing_component": 3}
@@ -47,6 +47,7 @@ def nms_detections(detections: list[DefectDetection], iou_threshold: float = 0.4
         merged = False
         for idx, (k_det, count) in enumerate(kept):
             if (k_det.defect_type == det.defect_type and k_det.cv_class == det.cv_class
+                    and k_det.severity == det.severity
                     and bbox_iou(k_det.bbox, det.bbox) >= iou_threshold):
                 kept[idx] = (k_det, count + 1)
                 merged = True
@@ -76,9 +77,13 @@ class BoardInspector:
         if layer not in ("top", "bottom"):
             raise ValueError(f"layer must be 'top' or 'bottom', got {layer!r}")
         board_id = str(board_id).strip().upper()
+        if not board_id:
+            raise ValueError("board_id must not be empty")
         # Every detection must belong to the board being inspected — mixing boards would
         # enrich with this board's mapper but retrieve with another board's KB filters.
         for d in detections:
+            if not isinstance(d, DefectDetection):
+                raise TypeError(f"detections must be DefectDetection objects, got {type(d).__name__}: {d!r}")
             if str(d.board_id).strip().upper() != board_id:
                 raise ValueError(
                     f"detection board_id {d.board_id!r} != inspect_board board_id {board_id!r}")
@@ -115,16 +120,18 @@ class BoardInspector:
             findings.append(DefectFinding(
                 detection=det, report=rep, designator_source=src,
                 board_xy_mm=xy_mm, nearest_cpl_dist_mm=dist_mm, deduped_count=count))
-        # .get(..., 3) = "hold" priority: an unknown future Disposition fails closed
-        # (human review) instead of crashing the rollup with a KeyError.
+        # Fallback for disposition=None must match BoardDiagnosisReport's validator
+        # (verdict-derived), else construction raises; unknown dispositions fail
+        # closed at "hold" priority (3) instead of crashing with a KeyError.
         board_disp = "pass" if not findings else max(
-            (f.report.disposition or "hold" for f in findings),
+            (f.report.disposition or VERDICT_TO_DISPOSITION.get(f.report.verdict, "hold")
+             for f in findings),
             key=lambda d: DISPOSITION_PRIORITY.get(d, 3))
         ordered_steps: list[str] = []
         for f in sorted(findings, key=lambda x: (
                 REWORK_STAGE_ORDER.get(x.detection.defect_type, 99),
                 x.detection.nearest_silkscreen or "ZZZ")):
-            if f.report.disposition in {"rework", "hold"}:
+            if (f.report.disposition or VERDICT_TO_DISPOSITION.get(f.report.verdict, "hold")) in {"rework", "hold"}:
                 tag = f"[{f.detection.defect_type} @ {f.detection.nearest_silkscreen or 'UNKNOWN'}]"
                 ordered_steps.extend(f"{tag} {step}" for step in f.report.rework_steps)
         spc_alerts = []

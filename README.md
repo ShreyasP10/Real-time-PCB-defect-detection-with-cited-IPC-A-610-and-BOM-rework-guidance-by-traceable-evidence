@@ -93,6 +93,7 @@ python -m pytest tests/ -q        # full test suite (some tests skip without opt
 | `triage.py` | `BoardInspector`: IoU NMS, spatial enrichment, within-board RAG cache, worst-case rollup, safe rework order |
 | `spc.py` | SQLite inspection log, sliding-window drift alerts, heatmap export |
 | `corrections.py` | Inspector corrections ledger + IPC-A-610 safety linter → KB sync |
+| `image_input.py` | Image-based input: photo → template-diff/quadrant crops → classifier (JSON or YOLO weights) → detections → board report; CLI included |
 | `sample_kb.py` | starter docs: ESP32/sensor board BOM, IPC rules, repair logs |
 | `run_test.py` | harness simulating phone/YOLO detections |
 
@@ -107,6 +108,22 @@ engine = PCBRagEngine(PCBContextRetriever(indexer.collection))
 report = engine.diagnose(DefectDetection(board_id="SENSOR-NODE-V2", defect_type="solder_bridge",
                        confidence=0.94, bbox=[412,288,455,320], nearest_silkscreen="U4"))
 # -> DiagnosisReport JSON back to the phone (e.g. FastAPI POST /inspect: frame -> YOLO+OCR -> this call)
+```
+
+**Image-based input** (photo instead of hand-written JSON detections):
+```bash
+python -m pcb_rag_core.image_input board.jpg --board-id SENSOR-NODE-V2 \
+    --template golden.jpg --weights best.pt --cpl picks.csv   # -> BoardDiagnosisReport JSON
+# no weights/template handy? quadrant crops + assumed label (demo):
+python -m pcb_rag_core.image_input board.jpg --board-id SENSOR-NODE-V2 --assume-defect-type solder_bridge
+
+# crop-to-area: inspect only specific joint areas at zoom level (designator from zone name):
+python -m pcb_rag_core.image_input board.jpg --board-id SENSOR-NODE-V2 --weights best.pt \
+    --crop "U2:450,190,600,400" --crop "U1:0.41,0.38,0.62,0.64"
+
+# your own board? ingest its BOM so component summaries/citations are board-specific:
+python -m pcb_rag_core.image_input led_board.jpg --board-id LED-CHASER --bom led_chaser_bom.csv \
+    --crop "U2:450,190,600,400" --assume-defect-type solder_bridge
 ```
 
 **Status:** Stage 03 (core RAG) implemented & verified, incl. SolderSight-reference lessons
@@ -136,3 +153,37 @@ ledger — see [docs/11](docs/11_Factory_Core.md). Deterministic eval (`python e
 | Adversarial Correction Resistance | 100.0% (3/3) | 100% | PASS |
 | SPC Sliding-Window Accuracy | 100.0% (2/2) | 100% | PASS |
 | Board Triage Latency (p50 / p95) | 0.9 ms / 1.71 ms | < 50 ms (mock) | PASS |
+
+### Audit loop (analyze → fix → test → verify → repeat)
+
+Two audit loops run 2026-12-18 (`tests/test_audit_loop1.py`, 14 regression tests). Confirmed by execution, then fixed:
+
+| Defect | Fix |
+|---|---|
+| `grid_regions` crashed on sub-grid images + dropped remainder strip | round-edge cells, empty cells skipped (`vision_adapter.py`) |
+| `changed_regions(max_regions<0)` silently dropped regions via negative slice | validate `max_regions >= 0` |
+| OCR nearest-token crashed on malformed bbox | skip malformed tokens |
+| One bad crop classifier crashed the whole image | per-region isolation + logged warning |
+| Invalid `--assume-defect-type` silently yielded `[]` (= clean board) | fail-fast validation |
+| YOLO wrapper crashed when `model.names` is a list | dict/list handling |
+| Citation verification crashed on empty-text hits | skip empty-text citations |
+| Triage `disposition=None` fallback disagreed with board validator → crash | verdict-derived fallback aligned with validator |
+| Duplicate BOM designators silently overwrote each other | warn + first row wins |
+| Anonymous inspector corrections were approved into the KB | inspector identity required by linter |
+| CLI dumped raw tracebacks for missing/corrupt images | clean `error: …` + exit 2; library raises `ValueError` |
+
+Residual risks (accepted, local-tool scope): only load trusted YOLO `.pt` weights (pickle inside torch.load); no size caps on CSV/PDF/image inputs (Pillow decompression warnings still apply); corrections linter is regex-based (homoglyph/spaced bypasses possible — engine hierarchy + gate remain the backstop); mock `bom_optional` keyword heuristic is demo-only.
+
+**Loop 3** (concurrency/injection/config probes, `tests/test_audit_loop3.py`): SPC `window_boards=0`/`window_minutes=0` silently disabled all alerts → now rejected at construction; prompt-injection correction notes ("ignore all previous instructions…", "disregard the IPC manual…") passed the linter → new patterns (legit "ignore the surface scuff…" still approves); OCR callable failure crashed the whole image → isolated, detections proceed unlabeled; concurrent correction JSONL appends lost records (39/40) → append moved inside ledger lock. Verified clean under 8-thread SPC replay (idempotent) and correction storms (40/40 lines).
+
+**Loop 4** (image-path polish, `tests/test_audit_loop4.py`): `RuntimeWarning` on `python -m pcb_rag_core.image_input` fixed via PEP-562 lazy package imports; quadrant detections now carry **tight boxes** (classifier box mapped crop→image px) instead of whole-quadrant bboxes; weights mode without template now runs **full-frame detection** (all instances, tight boxes — verified 5/5 solder bridges on a downloaded populated-board photo); CLI gained `--ocr` (lazy PaddleOCR/EasyOCR if installed, designator attached by nearest token); mock marks family-level logs explicitly when the designator is unknown.
+
+Verify: `python -m pytest tests/ -q` → 116 passed, 2 skipped · `python eval/run_eval.py` → 28/28 PASS, FER 0.0%. (Includes concurrent audit loop-5/6 work found in the working tree and committed together in `fa53115`.)
+
+### Detector evaluation + OCR (steps 3–4, 2026-12-18)
+`eval/detect_eval.py` scores the ParsaVictor YOLO26 solder weights against YOLO ground truth (IoU≥0.5 greedy matching, operating conf 0.25) on the 50 downloaded populated-board photos (`sample_images/solder`, gitignored):
+- **Held-out test split (10 imgs, tiny sample — indicative only):** `solder_bridge` AP50 **1.0** (5/5, P/R 1.0), `missing_component` AP50 **1.0** (1/1)
+- **All 50 (includes train images it was trained on — optimistic):** mAP@0.5 **0.846**; bridge AP50 0.79 (R@0.25 0.78 — small bridges are the recall risk), missing AP50 1.0 (12/12)
+- Full detail: `eval/detection_results.json` (test) + `eval/detection_results_all50.json`.
+
+OCR (`--ocr`, EasyOCR verified): invert+2× preprocessing reads silkscreen `R1`/`R2`/`START` on the LED-chaser board photo and attaches designators to detections (verified end-to-end, unnamed crop → `R1` → BOM-LED-CHASER-R1). D-series labels still misread as digits at this resolution; CPL/zone names remain the reliable path for those.

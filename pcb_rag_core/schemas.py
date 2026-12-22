@@ -1,4 +1,5 @@
 """Data contracts: DefectDetection (in) -> DiagnosisReport (out). See docs/04_API_Spec.md."""
+import math
 import re
 from datetime import datetime, timezone
 from typing import Literal
@@ -91,6 +92,14 @@ class Citation(BaseModel):
     doc_type: str = Field(..., min_length=1)
     excerpt: str = Field(..., min_length=1)
 
+    @field_validator("source_id", "doc_type", "excerpt")
+    @classmethod
+    def _non_blank(cls, v: str) -> str:
+        s = str(v).strip()
+        if not s:
+            raise ValueError("Citation fields must not be blank")
+        return v
+
 
 class DiagnosisReport(BaseModel):
     component_summary: str = Field(..., min_length=1)
@@ -119,6 +128,13 @@ class KBDocument(BaseModel):
     id: str = Field(..., min_length=1)
     text: str = Field(..., min_length=1)
     metadata: dict  # doc_type, board_id, defect_type, designator — all required
+
+    @field_validator("id", "text")
+    @classmethod
+    def _non_blank(cls, v: str) -> str:
+        if not str(v).strip():
+            raise ValueError("KBDocument id and text must not be blank")
+        return v
 
     @model_validator(mode="after")
     def _metadata_normalized(self) -> "KBDocument":
@@ -165,7 +181,10 @@ class ComponentPlacement(BaseModel):
     @field_validator("rotation_deg")
     @classmethod
     def _rotation_normalized(cls, v: float) -> float:
-        return float(v) % 360.0
+        val = float(v)
+        if not math.isfinite(val):
+            raise ValueError(f"rotation_deg must be finite, got {v!r}")
+        return val % 360.0
 
 
 class BoardGeometry(BaseModel):
@@ -173,8 +192,8 @@ class BoardGeometry(BaseModel):
     board_id: str
     image_width_px: int = Field(..., gt=0)
     image_height_px: int = Field(..., gt=0)
-    board_width_mm: float = Field(..., gt=0)
-    board_height_mm: float = Field(..., gt=0)
+    board_width_mm: float = Field(..., gt=0, allow_inf_nan=False)
+    board_height_mm: float = Field(..., gt=0, allow_inf_nan=False)
     board_roi_px: list[int] | None = None  # PCB outline ROI [x1,y1,x2,y2] in aligned image
     origin: Literal["bottom_left", "top_left"] = "bottom_left"  # KiCad/Gerber default
 
@@ -192,13 +211,22 @@ class BoardGeometry(BaseModel):
             raise ValueError(f"board_roi_px must be [x1,y1,x2,y2] with 0<=x1<x2, 0<=y1<y2, got {v}")
         return v
 
+    @model_validator(mode="after")
+    def _roi_within_image(self) -> "BoardGeometry":
+        if self.board_roi_px is not None:
+            if self.board_roi_px[2] > self.image_width_px or self.board_roi_px[3] > self.image_height_px:
+                raise ValueError(
+                    f"board_roi_px {self.board_roi_px} exceeds image size "
+                    f"{self.image_width_px}x{self.image_height_px}")
+        return self
+
 
 class DefectFinding(BaseModel):
     detection: DefectDetection
     report: DiagnosisReport
     designator_source: DesignatorSource = "none"
     board_xy_mm: tuple[float, float] | None = None
-    nearest_cpl_dist_mm: float | None = Field(default=None, ge=0.0)
+    nearest_cpl_dist_mm: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
     deduped_count: int = Field(default=1, ge=1)  # >1 if overlapping crops merged via NMS
 
 

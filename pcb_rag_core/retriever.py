@@ -43,7 +43,8 @@ class PCBContextRetriever:
                       {"$or": [{"designator": des}, {"designator": "ANY"}]}]}
             if des else
             {"$and": [{"doc_type": doc_type}, {"board_id": board_id},
-                      {"defect_type": detection.defect_type}]})
+                      {"defect_type": detection.defect_type},
+                      *([{"designator": "ANY"}] if doc_type == "correction" else [])]})
         bom_filter = {"$and": [{"doc_type": "bom"}, {"board_id": board_id}]}
         if des: bom_filter["$and"].append({"designator": des})
         return {

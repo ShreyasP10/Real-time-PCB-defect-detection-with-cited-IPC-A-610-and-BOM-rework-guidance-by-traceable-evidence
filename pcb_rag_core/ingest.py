@@ -8,7 +8,7 @@ retrieval metadata filters are only useful if chunks are atomic.
 docs/06 §6 status: BOM CSV + PDF/text ingestion implemented; log-export ingestion
 reuses docs_from_text with doc_type="repair_log".
 """
-import csv, re, warnings
+import csv, math, re, warnings
 from pathlib import Path
 
 _DESIGNATOR_COLS = ("designator", "designators", "ref", "reference", "refdes", "ref_des")
@@ -45,10 +45,13 @@ def docs_from_bom_csv(path, board_id: str) -> list[dict]:
             return []
         _reject_duplicate_headers(reader.fieldnames, path)
         des_col = next((c for c in reader.fieldnames
-                        if c.strip().lower() in _DESIGNATOR_COLS), None)
+                        if c and c.strip().lower() in _DESIGNATOR_COLS), None)
         if des_col is None:
             raise ValueError(f"{path}: no designator column (looked for {_DESIGNATOR_COLS})")
-        docs = []
+        norm_board_id = str(board_id).strip().upper()
+        if not norm_board_id:
+            raise ValueError("board_id must not be empty")
+        docs, seen_designators = [], set()
         for row in reader:
             raw = (row.get(des_col) or "").strip()
             if not raw:
@@ -60,10 +63,15 @@ def docs_from_bom_csv(path, board_id: str) -> list[dict]:
                     cells.append(f"{(k or 'extra').strip()}: {str(val).strip()}")
             detail = "; ".join(cells)
             for des in (d.strip().upper() for d in _SPLIT_DES.split(raw) if d.strip()):
+                if des in seen_designators:
+                    warnings.warn(f"{path}: duplicate designator {des!r} skipped (first row wins; "
+                                  "duplicate doc id would silently overwrite at upsert)", stacklevel=2)
+                    continue
+                seen_designators.add(des)
                 docs.append({
-                    "id": f"BOM-{board_id}-{des}",
+                    "id": f"BOM-{norm_board_id}-{des}",
                     "text": f"Designator {des}. {detail}." if detail else f"Designator {des}.",
-                    "metadata": _meta("bom", board_id, "any", des),
+                    "metadata": _meta("bom", norm_board_id, "any", des),
                 })
         return docs
 
@@ -123,7 +131,7 @@ def docs_from_file(path, *, board_id: str, source_id: str | None = None,
     if path.suffix.lower() == ".pdf":
         return docs_from_pdf(path, source_id=sid, doc_type=doc_type, board_id=board_id,
                              defect_type=defect_type, designator=designator)
-    return docs_from_text(path.read_text(encoding="utf-8", errors="ignore"), source_id=sid,
+    return docs_from_text(path.read_text(encoding="utf-8", errors="replace"), source_id=sid,
                           doc_type=doc_type, board_id=board_id,
                           defect_type=defect_type, designator=designator)
 
@@ -133,8 +141,27 @@ _X_COLS = ("mid x", "posx", "pos x", "center-x(mm)", "center-x", "x_mm", "x")
 _Y_COLS = ("mid y", "posy", "pos y", "center-y(mm)", "center-y", "y_mm", "y")
 _LAYER_COLS = ("layer", "side")
 _ROT_COLS = ("rotation", "rot")
-_NUM_RE = re.compile(r"[-+]?(?:\d[\d,]*(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?")
-_UNIT_SUFFIXES = ("", "mm", "mil", "mils", "in", "inch", "inches", '"', "deg", "degree", "degrees", "°")
+_NUM_RE = re.compile(r"[-+]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?")
+_LENGTH_UNITS = ("", "mm", "mil", "mils", "in", "inch", "inches", '"')
+_ANGLE_UNITS = ("", "deg", "degree", "degrees", "°")
+_BOTTOM_LAYERS = frozenset({"b", "bot", "bottom", "back", "backside", "underside", "b.cu", "bottomlayer", "bottom layer"})
+_TOP_LAYERS = frozenset({"t", "top", "topside", "toplayer", "top layer", "f", "front", "frontside", "f.cu"})
+
+
+def _parse_number_and_unit(raw, allowed_units: tuple[str, ...]) -> tuple[float, str]:
+    s = str(raw or "").strip()
+    m = _NUM_RE.match(s)
+    if not m:
+        raise ValueError(f"Cannot parse coordinate from {raw!r}")
+    suffix = s[m.end():].strip().lower()
+    if suffix.endswith("."):
+        suffix = suffix[:-1]
+    if suffix not in allowed_units:
+        raise ValueError(f"Unparseable trailing text {suffix!r} in coordinate {raw!r}")
+    val = float(m.group(0).replace(",", ""))
+    if not math.isfinite(val):
+        raise ValueError(f"Non-finite value in {raw!r}")
+    return val, suffix
 
 
 def _parse_mm(raw) -> float:
@@ -143,14 +170,7 @@ def _parse_mm(raw) -> float:
     Thousands separators and scientific notation are honoured; any other trailing
     junk after the number/units is rejected instead of silently truncated.
     """
-    s = str(raw or "").strip()
-    m = _NUM_RE.search(s)
-    if not m:
-        raise ValueError(f"Cannot parse coordinate from {raw!r}")
-    suffix = s[m.end():].strip().lower().rstrip(".")
-    if suffix not in _UNIT_SUFFIXES:
-        raise ValueError(f"Unparseable trailing text {suffix!r} in coordinate {raw!r}")
-    val = float(m.group(0).replace(",", ""))
+    val, suffix = _parse_number_and_unit(raw, _LENGTH_UNITS)
     if suffix in ("mil", "mils"):
         return val * 0.0254
     if suffix in ("in", "inch", "inches", '"'):
@@ -158,11 +178,16 @@ def _parse_mm(raw) -> float:
     return val
 
 
+def _parse_angle(raw) -> float:
+    val, _ = _parse_number_and_unit(raw, _ANGLE_UNITS)
+    return val
+
+
 def _parse_layer(raw_layer: str, path, lineno: int) -> str:
     low = raw_layer.strip().lower()
-    if low.startswith("b") or low in ("bottom", "bot", "back", "underside"):
+    if low in _BOTTOM_LAYERS:
         return "bottom"
-    if low.startswith("t") or low.startswith("f") or low in ("front", "topside"):
+    if low in _TOP_LAYERS:
         return "top"
     raise ValueError(f"{path}:{lineno}: unknown layer {raw_layer!r} (expected top/bottom)")
 
@@ -186,6 +211,7 @@ def ingest_cpl_csv(path, board_id: str) -> list[dict]:
         if rot_c is None:
             warnings.warn(f"{path}: no rotation column found; rotation_deg defaults to 0.0 for all placements", stacklevel=2)
         placements = []
+        seen_keys: set[tuple[str, str]] = set()
         for lineno, row in enumerate(reader, start=2):
             des = (row.get(des_c) or "").strip().upper()
             if not des:
@@ -193,12 +219,15 @@ def ingest_cpl_csv(path, board_id: str) -> list[dict]:
             raw_layer = (row.get(layer_c) or "top").strip().lower() if layer_c else "top"
             try:
                 x_mm = _parse_mm(row[x_c]); y_mm = _parse_mm(row[y_c])
-                rot = _parse_mm(row.get(rot_c) or "0") if rot_c else 0.0
+                rot = _parse_angle(row.get(rot_c) or "0") if rot_c else 0.0
                 layer = _parse_layer(raw_layer, path, lineno)
             except ValueError as e:
                 # One bad row must not kill the whole placement file.
                 warnings.warn(f"{path}:{lineno}: skipping row for {des!r}: {e}", stacklevel=2)
                 continue
+            if (des, layer) in seen_keys:
+                warnings.warn(f"{path}:{lineno}: duplicate CPL placement for {des!r} on layer {layer!r}", stacklevel=2)
+            seen_keys.add((des, layer))
             placements.append({
                 "board_id": str(board_id).strip().upper(), "designator": des,
                 "x_mm": x_mm, "y_mm": y_mm, "layer": layer, "rotation_deg": rot,
