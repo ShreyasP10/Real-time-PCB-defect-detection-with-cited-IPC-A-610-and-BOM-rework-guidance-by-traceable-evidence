@@ -178,7 +178,9 @@ Residual risks (accepted, local-tool scope): only load trusted YOLO `.pt` weight
 
 **Loop 4** (image-path polish, `tests/test_audit_loop4.py`): `RuntimeWarning` on `python -m pcb_rag_core.image_input` fixed via PEP-562 lazy package imports; quadrant detections now carry **tight boxes** (classifier box mapped crop→image px) instead of whole-quadrant bboxes; weights mode without template now runs **full-frame detection** (all instances, tight boxes — verified 5/5 solder bridges on a downloaded populated-board photo); CLI gained `--ocr` (lazy PaddleOCR/EasyOCR if installed, designator attached by nearest token); mock marks family-level logs explicitly when the designator is unknown.
 
-Verify: `python -m pytest tests/ -q` → 116 passed, 2 skipped · `python eval/run_eval.py` → 28/28 PASS, FER 0.0%. (Includes concurrent audit loop-5/6 work found in the working tree and committed together in `fa53115`.)
+Verify: `python -m pytest tests/ -q` → 119 passed, 2 skipped · `python eval/run_eval.py` → 28/28 PASS, FER 0.0%. (Includes concurrent audit loop-5/6 work found in the working tree and committed together in `fa53115`.)
+
+**Batch mode comparison (item 5):** `python eval/batch_eval.py --weights <best.pt>` scores full-frame vs quadrant-crop modes on the 50 photos. All-50: full-frame bridge AP50 **0.79** (R@0.25 0.78, focus FER **0/14**) vs quadrant-crop AP50 **0.27** (R 0.28, FER **1/14**) — full-frame is the right default for instance detection; crop mode still catches ≥1 defect on 13/14 defective boards. Test split (10 imgs): full-frame AP50 1.0/1.0 (bridge/missing), crop bridge AP50 0.2. Detail: `eval/batch_results.json` + `eval/batch_results_all50.json`.
 
 ### Detector evaluation + OCR (steps 3–4, 2026-12-18)
 `eval/detect_eval.py` scores the ParsaVictor YOLO26 solder weights against YOLO ground truth (IoU≥0.5 greedy matching, operating conf 0.25) on the 50 downloaded populated-board photos (`sample_images/solder`, gitignored):
