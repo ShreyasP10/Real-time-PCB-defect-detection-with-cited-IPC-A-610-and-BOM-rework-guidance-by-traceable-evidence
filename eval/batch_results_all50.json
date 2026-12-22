@@ -1,0 +1,113 @@
+{
+  "weights": "C:\\Users\\Dinesh B Pawar\\.cache\\huggingface\\hub\\models--ParsaVictor--pcb-solder-defect-detection-yolo26\\snapshots\\3b7ec12d89b69d6346a1134c02a161374022eaee\\best.pt",
+  "split": null,
+  "images": 50,
+  "iou": 0.5,
+  "operating_conf": 0.25,
+  "full_frame": {
+    "solder_bridge": {
+      "gt": 50,
+      "AP50": 0.79,
+      "P@0.25": 0.975,
+      "R@0.25": 0.78,
+      "TP": 39,
+      "FP": 1,
+      "FN": 11
+    },
+    "missing_component": {
+      "gt": 12,
+      "AP50": 1.0,
+      "P@0.25": 1.0,
+      "R@0.25": 1.0,
+      "TP": 12,
+      "FP": 0,
+      "FN": 0
+    },
+    "_fer_focus": {
+      "defective_images": 14,
+      "escapes": 0,
+      "FER": 0.0,
+      "escape_images": []
+    }
+  },
+  "quadrant_crop": {
+    "solder_bridge": {
+      "gt": 50,
+      "AP50": 0.2695,
+      "P@0.25": 0.7,
+      "R@0.25": 0.28,
+      "TP": 14,
+      "FP": 6,
+      "FN": 36
+    },
+    "missing_component": {
+      "gt": 12,
+      "AP50": 0.6667,
+      "P@0.25": 1.0,
+      "R@0.25": 0.6667,
+      "TP": 8,
+      "FP": 0,
+      "FN": 4
+    },
+    "_fer_focus": {
+      "defective_images": 14,
+      "escapes": 1,
+      "FER": 0.0714,
+      "escape_images": [
+        22
+      ]
+    }
+  },
+  "image_names": [
+    "cv_solder_splash__20200707_101034_jpg.jpg",
+    "neazu_solder__2471100EPI__20240722121558087_jpg__t4192_1920.jpg",
+    "neazu_solder__2471100EQN__20240722123216039_jpg__t3840_2368.jpg",
+    "neazu_solder__2471100ERJ__20240722132200070_jpg__t2880_2368.jpg",
+    "neazu_solder__2471100ESD__20240722121503036_jpg__t1920_960.jpg",
+    "neazu_solder__2471100EV2__20240722144102073_jpg__t1920_0.jpg",
+    "neazu_solder__2471100EXX__20240722145302018_jpg__t0_0.jpg",
+    "neazu_solder__test1__20240722082846017_jpg__t960_1920.jpg",
+    "numeric123__WIN_20221206_11_44_42_Pro_jpg.jpg",
+    "sssssc_assembly__changeLight_0038_04_jpg.jpg",
+    "cv_solder_splash__20200707_085703_jpg.jpg",
+    "neazu_solder__2471100EPM__20240722131939066_jpg__full__r90.jpg",
+    "neazu_solder__2471100EQU__20240722131351056_jpg__full__r90.jpg",
+    "neazu_solder__2471100ERN__20240722121015028_jpg__t1920_960__r90.jpg",
+    "neazu_solder__2471100ESS__20240722122718056_jpg__t3840_2368__r90.jpg",
+    "neazu_solder__2471100EU6__20240722130254039_jpg__t960_960__r90.jpg",
+    "neazu_solder__2471100EV0__20240722143812044_jpg__t3840_1920__r90.jpg",
+    "neazu_solder__2471100EX8__20240722152029063_jpg__t3840_0__r90.jpg",
+    "numeric123__114_png_jpg.jpg",
+    "numeric123__24_png_jpg.jpg",
+    "numeric123__8_png_jpg.jpg",
+    "numeric123__IMG_20230703_140445_jpg.jpg",
+    "numeric123__SolderingShorted_0020_jpg.jpg",
+    "numeric123__WIN_20221206_09_40_36_Pro_jpg.jpg",
+    "numeric123__WIN_20221206_10_29_15_Pro_jpg.jpg",
+    "numeric123__WIN_20221206_11_12_41_Pro_jpg.jpg",
+    "numeric123__WIN_20221206_12_14_50_Pro_jpg__r90.jpg",
+    "sssssc_assembly__0004_00_jpg__r90.jpg",
+    "sssssc_assembly__0016_03_jpg__r90.jpg",
+    "sssssc_assembly__0035_00_jpg__r90.jpg",
+    "sssssc_assembly__changeLight_0008_01_jpg__r90.jpg",
+    "sssssc_assembly__changeLight_0036_02_jpg__r90.jpg",
+    "sssssc_assembly__filp_0007_00_jpg__r90.jpg",
+    "sssssc_assembly__filp_0021_01_jpg.jpg",
+    "sssssc_assembly__filp_0040_01_jpg.jpg",
+    "sssssc_assembly__noise_0011_00_jpg.jpg",
+    "sssssc_assembly__noise_0044_00_jpg.jpg",
+    "vattipalli__pcb-burn-2_png.jpg",
+    "zurab_bga__2024-04-18_16-20-22_png__part0.jpg",
+    "zurab_bga__2024-04-20_06-56-41_png__part1.jpg",
+    "cv_solder_splash__20200707_092731_jpg.jpg",
+    "neazu_solder__2471100EQ2__20240722124920041_jpg__t4192_1920.jpg",
+    "neazu_solder__2471100EST__20240722122643030_jpg__t3840_2368.jpg",
+    "neazu_solder__2471100EU1__20240722130521043_jpg__t2880_960.jpg",
+    "neazu_solder__2471100EUH__20240722132037043_jpg__t1920_960.jpg",
+    "neazu_solder__2471100EUZ__20240722143946022_jpg__t1920_0.jpg",
+    "neazu_solder__2471100EXZ__20240722144929088_jpg__t0_1920.jpg",
+    "neazu_solder__test2__20240722103447047_jpg__t960_1920.jpg",
+    "numeric123__WIN_20221206_11_48_58_Pro_jpg.jpg",
+    "sssssc_assembly__changeLight_0038_03_jpg.jpg"
+  ]
+}

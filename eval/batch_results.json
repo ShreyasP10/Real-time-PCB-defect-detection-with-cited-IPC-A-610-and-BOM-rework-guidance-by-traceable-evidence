@@ -1,0 +1,71 @@
+{
+  "weights": "C:\\Users\\Dinesh B Pawar\\.cache\\huggingface\\hub\\models--ParsaVictor--pcb-solder-defect-detection-yolo26\\snapshots\\3b7ec12d89b69d6346a1134c02a161374022eaee\\best.pt",
+  "split": "test",
+  "images": 10,
+  "iou": 0.5,
+  "operating_conf": 0.25,
+  "full_frame": {
+    "solder_bridge": {
+      "gt": 5,
+      "AP50": 1.0,
+      "P@0.25": 1.0,
+      "R@0.25": 1.0,
+      "TP": 5,
+      "FP": 0,
+      "FN": 0
+    },
+    "missing_component": {
+      "gt": 1,
+      "AP50": 1.0,
+      "P@0.25": 1.0,
+      "R@0.25": 1.0,
+      "TP": 1,
+      "FP": 0,
+      "FN": 0
+    },
+    "_fer_focus": {
+      "defective_images": 2,
+      "escapes": 0,
+      "FER": 0.0,
+      "escape_images": []
+    }
+  },
+  "quadrant_crop": {
+    "solder_bridge": {
+      "gt": 5,
+      "AP50": 0.2,
+      "P@0.25": 0.5,
+      "R@0.25": 0.2,
+      "TP": 1,
+      "FP": 1,
+      "FN": 4
+    },
+    "missing_component": {
+      "gt": 1,
+      "AP50": 1.0,
+      "P@0.25": 1.0,
+      "R@0.25": 1.0,
+      "TP": 1,
+      "FP": 0,
+      "FN": 0
+    },
+    "_fer_focus": {
+      "defective_images": 2,
+      "escapes": 0,
+      "FER": 0.0,
+      "escape_images": []
+    }
+  },
+  "image_names": [
+    "cv_solder_splash__20200707_101034_jpg.jpg",
+    "neazu_solder__2471100EPI__20240722121558087_jpg__t4192_1920.jpg",
+    "neazu_solder__2471100EQN__20240722123216039_jpg__t3840_2368.jpg",
+    "neazu_solder__2471100ERJ__20240722132200070_jpg__t2880_2368.jpg",
+    "neazu_solder__2471100ESD__20240722121503036_jpg__t1920_960.jpg",
+    "neazu_solder__2471100EV2__20240722144102073_jpg__t1920_0.jpg",
+    "neazu_solder__2471100EXX__20240722145302018_jpg__t0_0.jpg",
+    "neazu_solder__test1__20240722082846017_jpg__t960_1920.jpg",
+    "numeric123__WIN_20221206_11_44_42_Pro_jpg.jpg",
+    "sssssc_assembly__changeLight_0038_04_jpg.jpg"
+  ]
+}
